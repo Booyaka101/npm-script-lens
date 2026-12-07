@@ -322,7 +322,9 @@ MODIFIED: install
 PROVENANCE IDENTITY CHANGED  workflow .github/workflows/release.yml → .github/workflows/hotfix.yml, ref refs/tags/v1.2.0 → refs/heads/main
 ```
 
-and exits 1, the same gate as an added or modified install script: the workflow that produced the artifact is not the one that produced the version you already trust. Provenance appearing or disappearing across the upgrade gates too. A new commit alone never does (every release has one), and an identity that cannot be resolved on either side is never compared, so registry hiccups cannot fail your CI. When the identity is present and unchanged, a green `UNCHANGED: provenance identity …` line says so.
+and exits 1, the same gate as an added or modified install script: the workflow that produced the artifact is not the one that produced the version you already trust. Dropping provenance across the upgrade gates too, while routine release tag bumps (`refs/tags/v1.0.0 -> refs/tags/v1.0.1`) and `absent -> present` Trusted Publishing upgrades are surfaced cleanly without breaking CI. A new commit alone never fails, and an identity that cannot be resolved on either side is never compared, so registry hiccups cannot break your pipeline. When the identity is present and unchanged, a green `UNCHANGED: provenance identity …` line says so.
+
+`diff` also walks JS/TS files reachable from lifecycle scripts and `binding.gyp` to extract outbound URLs (stripping comments and collapsing `github.com` / `githubusercontent.com` release redirects). If an upgrade introduces a **new external domain**, a **raw public IP URL**, or a **webhook/paste/tunnel exfil endpoint**, `diff` reports `ENDPOINT ESCALATION` and exits `1` even when `package.json` was untouched.
 
 `binding.gyp` is compared **by content, not by existence** (fixed in 1.3.0). A
 version that keeps its build file but *rewrites* it changes what runs at
@@ -1421,6 +1423,7 @@ The combination, **behavioral evidence** for the decision, in **every manager's*
 - **Neovim plugin**: `vim.diagnostic` on `package.json`, [`editors/nvim`](editors/nvim)
 - **MCP server** for AI agents: `npx npm-script-lens mcp`
 - **Pre-commit**: [`init --hook`](#one-command-adoption) or the [pre-commit framework](.pre-commit-hooks.yaml) · **HTML report**: `audit --html report.html`
+- **Live Observatory & Web Scanner**: [ScriptRadar](https://scriptradar.fly.dev) runs this engine live across npm publishes and scans lockfiles and GitHub PRs in the browser
 - Join the conversation: [npm/rfcs#897](https://github.com/npm/rfcs/issues/897) (allowScripts review-report RRFC) · [npm v12 migration discussion](https://github.com/community/community/discussions/198547)
 
 ## Related
