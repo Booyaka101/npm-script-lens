@@ -20,11 +20,9 @@ test('stripComments removes comments while keeping string and template URLs', ()
     'const b = `https://assets.vendor.io/bin`;',
   ].join('\n');
   const clean = stripComments(src);
-  assert.ok(!clean.includes('comment-only'));
-  assert.ok(!clean.includes('block-comment'));
-  assert.ok(!clean.includes('trailing.evil.tld'));
-  assert.ok(clean.includes('https://cdn.vendor.io/v1.tgz'));
-  assert.ok(clean.includes('https://assets.vendor.io/bin'));
+  assert.doesNotMatch(clean, /comment-only|block-comment|trailing\.evil\.tld/);
+  assert.match(clean, /const a = 'https:\/\/cdn\.vendor\.io\/v1\.tgz';/);
+  assert.match(clean, /const b = `https:\/\/assets\.vendor\.io\/bin`;/);
 });
 
 test('registrableDomain collapses githubusercontent CDN redirects and multi-part TLDs', () => {
@@ -45,9 +43,7 @@ test('extractEndpointsFromTexts filters benign/comment URLs and flags raw IPs & 
     "const exfil = 'https://webhook.site/abc-123';",
   ].join('\n');
   const res = extractEndpointsFromTexts([{ file: 'install.js', text: code, stripJsComments: true }]);
-  assert.ok(!res.hosts.includes('fake.evil.com'));
-  assert.ok(!res.hosts.includes('schema.org'));
-  assert.ok(!res.hosts.includes('127.0.0.1'));
+  assert.deepStrictEqual(res.hosts, ['45.133.1.2', 'webhook.site']);
   assert.deepStrictEqual(res.rawIpUrls, ['http://45.133.1.2/stage2.bin']);
   assert.deepStrictEqual(res.suspiciousEndpoints, ['https://webhook.site/abc-123']);
 });
