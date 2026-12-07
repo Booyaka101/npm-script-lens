@@ -6,7 +6,8 @@
 // already downloads the tarball and indexes binding.gyp.
 const { fetchPackage, LIFECYCLE } = require('./registry');
 const { collectGypFindings } = require('./gyp');
-const { identityChanges } = require('./trust');
+const { identityChanges, classifyIdentityChanges } = require('./trust');
+const { collectLifecycleEndpoints, diffEndpoints } = require('./endpoints');
 const { runtimeSignals, filesWith, signalKey, RUNTIME_MAX_FILES } = require('./runtime');
 const { score } = require('./analyzer');
 
@@ -38,7 +39,8 @@ async function fetchScripts(name, version, { runtime = false } = {}) {
   for (const k of LIFECYCLE) if (typeof allScripts[k] === 'string') scripts[k] = allScripts[k];
   const gypText = files.has('binding.gyp') ? files.get('binding.gyp') : null;
   const gypFindings = gypText === null ? [] : collectGypFindings(files).findings;
-  const out = { name, version, scripts, gypText, gypFindings };
+  const endpoints = collectLifecycleEndpoints({ scripts, allScripts, files });
+  const out = { name, version, scripts, gypText, gypFindings, endpoints };
   if (runtime) out.runtime = runtimeSignals(pkg);
   return out;
 }
@@ -114,12 +116,26 @@ function computeScriptDiff(oldPkg, newPkg) {
       unchanged.push({ key: 'binding.gyp', implicit: true });
     }
   }
-  // The workflow that built the artifact is not the one you approved, so an
-  // identity move gates like an added script. Only when the caller resolved
-  // provenance (the diff command does), and never on an unresolved side.
+  // The workflow that built the artifact is not the one you approved, so a
+  // provenance regression gates like an added script. Routine release tag bumps
+  // (refs/tags/v1 -> v2) and absent -> present upgrades are surfaced without failing.
   const provChanges = (oldPkg.provenance || newPkg.provenance)
     ? identityChanges(oldPkg.provenance, newPkg.provenance) : [];
-  const changed = added.length > 0 || modified.length > 0 || provChanges.length > 0;
+  const provClassification = classifyIdentityChanges(provChanges);
+  const provRegressed = provClassification.regressions.length > 0;
+
+  const endpointDiff = (oldPkg.endpoints || newPkg.endpoints)
+    ? diffEndpoints(oldPkg.endpoints || null, newPkg.endpoints || null)
+    : null;
+  const endpointEscalated = Boolean(
+    endpointDiff && (
+      endpointDiff.gainedDomains.length > 0 ||
+      endpointDiff.newRawIpUrls.length > 0 ||
+      endpointDiff.suspiciousEndpoints.length > 0
+    ),
+  );
+
+  const changed = added.length > 0 || modified.length > 0 || provRegressed || endpointEscalated;
   const json = {
     unchanged: unchanged.map((e) => e.key),
     added: added.map((e) => (e.implicit ? { key: e.key, script: e.script, implicit: true } : { key: e.key, script: e.script })),
@@ -133,13 +149,22 @@ function computeScriptDiff(oldPkg, newPkg) {
   };
   if (oldPkg.provenance || newPkg.provenance) {
     json.provenance = {
-      changed: provChanges.length > 0,
+      changed: provRegressed,
       changes: provChanges,
+      classification: provClassification,
       old: oldPkg.provenance || null,
       new: newPkg.provenance || null,
     };
   }
-  return { unchanged, added, removed, modified, changed, provChanges, json };
+  if (endpointEscalated) {
+    json.endpoints = {
+      changed: endpointEscalated,
+      ...endpointDiff,
+      old: oldPkg.endpoints || null,
+      new: newPkg.endpoints || null,
+    };
+  }
+  return { unchanged, added, removed, modified, changed, provChanges, provClassification, endpointDiff, json };
 }
 
 // Runtime signals gained and lost between two runtimeSignals() results,
@@ -194,8 +219,24 @@ function renderDiff(oldPkg, newPkg, result, { color = process.stdout.isTTY && !p
       else out.push(c(`    + ${d.line}`, 'red'));
     }
   }
-  if (result.provChanges && result.provChanges.length > 0) {
+  if (result.endpointDiff) {
+    if (result.endpointDiff.newRawIpUrls.length > 0) {
+      out.push(c(`ENDPOINT ESCALATION: raw public IP(s): ${result.endpointDiff.newRawIpUrls.join(', ')}`, 'red'));
+    }
+    if (result.endpointDiff.suspiciousEndpoints.length > 0) {
+      out.push(c(`ENDPOINT ESCALATION: high-risk endpoint(s): ${result.endpointDiff.suspiciousEndpoints.join(', ')}`, 'red'));
+    }
+    if (result.endpointDiff.gainedDomains.length > 0) {
+      out.push(c(`ENDPOINT ESCALATION: new external domain(s): ${result.endpointDiff.gainedDomains.join(', ')}`, 'red'));
+    }
+  }
+  const provCls = result.provClassification || { regressions: result.provChanges || [], upgrades: [], benign: [] };
+  if (provCls.regressions.length > 0) {
     out.push(c(`PROVENANCE IDENTITY CHANGED  ${result.provChanges.map((ch) => `${ch.field} ${ch.from} → ${ch.to}`).join(', ')}`, 'red'));
+  } else if (provCls.upgrades.length > 0) {
+    out.push(c(`PROVENANCE UPGRADED  ${provCls.upgrades.map((ch) => `${ch.field} ${ch.from} → ${ch.to}`).join(', ')}`, 'green'));
+  } else if (provCls.benign.length > 0) {
+    out.push(c(`PROVENANCE REF UPDATED  ${provCls.benign.map((ch) => `${ch.field} ${ch.from} → ${ch.to}`).join(', ')}`, 'dim'));
   } else if (result.json.provenance && result.json.provenance.new && result.json.provenance.new.repository
     && result.json.provenance.old && result.json.provenance.old.repository) {
     const p = result.json.provenance.new;

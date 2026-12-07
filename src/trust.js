@@ -176,6 +176,40 @@ function identityChanges(base, next) {
   return changes;
 }
 
+// Separate actionable regressions (dropped provenance, moved repository/workflow,
+// tag-to-branch move) from routine release tag bumps and absent -> present
+// Trusted Publishing upgrades.
+function classifyIdentityChanges(changes = []) {
+  const regressions = [];
+  const upgrades = [];
+  const benign = [];
+
+  for (const ch of changes || []) {
+    if (!ch || !ch.field) continue;
+    if (ch.field === 'provenance') {
+      if (ch.from === 'present' && ch.to === 'absent') regressions.push(ch);
+      else if (ch.from === 'absent' && ch.to === 'present') upgrades.push(ch);
+      else benign.push(ch);
+      continue;
+    }
+    if (ch.field === 'repository' || ch.field === 'workflow') {
+      regressions.push(ch);
+      continue;
+    }
+    if (ch.field === 'ref') {
+      const from = String(ch.from || '');
+      const to = String(ch.to || '');
+      const fromTag = from.startsWith('refs/tags/');
+      const toTag = to.startsWith('refs/tags/');
+      const fromBranch = from.startsWith('refs/heads/');
+      if ((fromTag && toTag) || (fromBranch && toTag)) benign.push(ch);
+      else regressions.push(ch);
+    }
+  }
+
+  return { regressions, upgrades, benign };
+}
+
 // Where the build claims it came from, when the attestation resolved.
 function provenanceLabel(t) {
   if (!provenancePresent(t)) return 'no provenance';
@@ -205,5 +239,5 @@ function trustLabel(t) {
 
 module.exports = {
   osvMalicious, fetchTrust, trustLabel, resolveProvenance, normalizeRepo,
-  provenancePresent, provenanceIdentity, repoDrift, driftNote, identityChanges,
+  provenancePresent, provenanceIdentity, repoDrift, driftNote, identityChanges, classifyIdentityChanges,
 };

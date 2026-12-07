@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.19.0 (2026-12-08)
+
+### Added
+
+- **Silent install-script endpoint and host diffing (`src/endpoints.js`, `diff`):**
+  `diff` now walks JS/TS files reachable from lifecycle scripts and
+  `binding.gyp`, strips comments while preserving string literals, and extracts
+  outbound hosts, raw public IPv4 URLs, and webhook/paste/tunnel endpoints.
+  Upgrades that add a new external domain, raw public IP download, or exfil
+  endpoint fail `diff` (exit 1, `ENDPOINT ESCALATION`) even when `package.json`
+  is unchanged. CDN release redirects (`github.com` and
+  `githubusercontent.com`) collapse cleanly.
+- **`classifyIdentityChanges` (`src/trust.js`, `diff`):** Distinguishes routine
+  release tag bumps (`refs/tags/* -> refs/tags/*`, `refs/heads/* -> refs/tags/*`)
+  and `absent -> present` Trusted Publishing upgrades from workflow/repository
+  regressions so normal releases do not break `diff` CI checks.
+
 ## 1.18.1 (2026-10-18)
 
 ### Fixed
