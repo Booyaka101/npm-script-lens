@@ -1,5 +1,6 @@
 'use strict';
 const nodePath = require('node:path');
+const pnpmYaml = require('./pnpm-yaml');
 // Pure logic for the VS Code extension, with no `vscode` import, so it unit-tests
 // under plain node. Turns `npm-script-lens audit --json` output into editor
 // diagnostics anchored to dependency lines in package.json (where every manager
@@ -36,11 +37,30 @@ function findDepLine(text, name) {
   return -1;
 }
 
-// 0-based line of a bare key inside a YAML block (e.g. an allowBuilds entry),
-// or -1. Handles quoted and unquoted keys.
+function lineInWorkspace(ws, name) {
+  const entry = ws.permissions.entries.get(name);
+  if (entry && entry.build !== undefined && entry.buildLine >= 0) return entry.buildLine;
+  if (Object.prototype.hasOwnProperty.call(ws.allowBuildLines, name)) return ws.allowBuildLines[name];
+  if (entry && entry.line >= 0) return entry.line;
+  return -1;
+}
+
+// 0-based line of a package's effective build entry in pnpm-workspace.yaml
+// (permissions.<pkg>.build takes precedence over allowBuilds), or -1.
+// Degrades cleanly to allowBuilds or a line scan when permissions is mid-edit.
 function findYamlKeyLine(text, name) {
+  if (!text) return -1;
+  let ws = null;
+  try {
+    ws = pnpmYaml.inspectPnpmWorkspaceText(text);
+  } catch {
+    const ab = pnpmYaml.parseAllowBuildsText(text);
+    if (Object.prototype.hasOwnProperty.call(ab.lineByName, name)) return ab.lineByName[name];
+  }
+  if (ws) return lineInWorkspace(ws, name);
   const lines = text.split(/\r?\n/);
-  const re = new RegExp(`^\\s+(?:"${escapeRe(name)}"|${escapeRe(name)})\\s*:`);
+  const escaped = escapeRe(name);
+  const re = new RegExp(`^\\s+(?:"${escaped}"|'${escaped}'|${escaped})\\s*:`);
   for (let i = 0; i < lines.length; i++) if (re.test(lines[i])) return i;
   return -1;
 }
@@ -52,23 +72,9 @@ const riskOf = (r) => (r.malicious ? 'MALICIOUS' : (r.risk || 'SAFE'));
 // readers mirror src/pm-contract.js (the writer), so what the CLI writes is
 // exactly what the editor reads back.
 
-const unquoteYaml = (s) => (s.startsWith('"') ? JSON.parse(s) : s);
-
-// pnpm's `allowBuilds:` block in pnpm-workspace.yaml → { name: boolean }.
-// Line-scanned rather than YAML-parsed, matching pm-contract.readAllowBuilds and
-// keeping this module dependency-free.
+// pnpm's `allowBuilds:` block in pnpm-workspace.yaml -> { name: boolean }.
 function parseAllowBuilds(yamlText) {
-  const out = {};
-  if (!yamlText) return out;
-  const lines = yamlText.split(/\r?\n/);
-  const start = lines.findIndex((l) => /^allowBuilds:\s*$/.test(l));
-  if (start === -1) return out;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (!/^\s+\S/.test(lines[i])) break; // dedent → block ended
-    const m = lines[i].match(/^\s+("(?:[^"\\]|\\.)*"|[^:]+?):\s*(true|false)\s*$/);
-    if (m) out[unquoteYaml(m[1].trim())] = m[2] === 'true';
-  }
-  return out;
+  return pnpmYaml.parseAllowBuildsText(yamlText).entries;
 }
 
 // Collapse all four managers' allowlists into one lookup. Keys are whatever
@@ -99,8 +105,18 @@ function readDecisions(pkgText, yamlText = '') {
       for (const n of pkg.trustedDependencies) if (typeof n === 'string') record(n, true);
     }
   }
-  // pnpm: allowBuilds in pnpm-workspace.yaml
-  for (const [name, v] of Object.entries(parseAllowBuilds(yamlText))) record(name, v);
+  // pnpm: permissions.<pkg>.build outranks allowBuilds in pnpm-workspace.yaml.
+  // A mid-edit malformed permissions block falls back to allowBuilds so live
+  // typing never crashes diagnostics or drops package.json decisions.
+  if (yamlText) {
+    let pnpmEntries;
+    try {
+      pnpmEntries = pnpmYaml.inspectPnpmWorkspaceText(yamlText).effective;
+    } catch {
+      pnpmEntries = parseAllowBuilds(yamlText);
+    }
+    for (const [name, v] of Object.entries(pnpmEntries)) record(name, v);
+  }
   return out;
 }
 
@@ -145,24 +161,10 @@ const sortedMap = (obj) => Object.fromEntries(Object.entries(obj).sort(([a], [b]
 const indentOf = (raw) => { const m = raw.match(/^([ \t]+)"/m); return m ? m[1] : 2; };
 const stringifyPkg = (pkg, raw) => JSON.stringify(pkg, null, indentOf(raw)) + (raw.endsWith('\n') ? '\n' : '');
 
-// pnpm: splice the allowBuilds block, leaving every other byte of the file
-// alone. Ported from pm-contract.writeAllowBuilds so a decision recorded here
-// is byte-identical to one recorded by the CLI.
-const yamlKeyOf = (k) => (/^[A-Za-z0-9._-]+$/.test(k) ? k : JSON.stringify(k));
+// pnpm: edit allowBuilds using the shared pnpm-yaml writer so editor and CLI
+// always produce identical bytes.
 function writeAllowBuilds(yamlText, entries) {
-  const merged = sortedMap({ ...parseAllowBuilds(yamlText), ...entries });
-  const block = ['allowBuilds:', ...Object.keys(merged).map((k) => `  ${yamlKeyOf(k)}: ${merged[k]}`)];
-  if (!yamlText) return `${block.join('\n')}\n`;
-  const lines = yamlText.split(/\r?\n/);
-  const start = lines.findIndex((l) => /^allowBuilds:\s*$/.test(l));
-  if (start === -1) {
-    const sep = lines[lines.length - 1] === '' ? '' : '\n';
-    return `${yamlText}${sep}${block.join('\n')}\n`;
-  }
-  let end = start + 1;
-  while (end < lines.length && /^\s+\S/.test(lines[end])) end++;
-  lines.splice(start, end - start, ...block);
-  return lines.join('\n');
+  return pnpmYaml.editAllowBuildsText(yamlText, entries);
 }
 
 // bun's trustedDependencies is presence-only: it can spell a trust but not a
@@ -178,9 +180,10 @@ const BUN_REPLACE_NOTE = 'Defining trustedDependencies replaces bun\'s built-in 
 // → { file, text, note } · file is relative to the project dir, text is its
 // complete new contents. Throws only if package.json cannot be parsed, which
 // the caller is better placed to explain than a half-written allowlist is.
-function decisionEdit({ manager, name, version, allow, pkgText = '{}', yamlText = '' }) {
+function decisionEdit({ manager, name, version, allow, pkgText = '{}', yamlText = '', pnpmPermissions = false }) {
   if (manager === 'pnpm') {
-    return { file: 'pnpm-workspace.yaml', text: writeAllowBuilds(yamlText, { [name]: allow }), note: null };
+    const res = pnpmYaml.editPnpmDecisionsText(yamlText, [{ name, version, allow }], { pnpmPermissions });
+    return { file: 'pnpm-workspace.yaml', text: res.text, note: null };
   }
   const pkg = JSON.parse(pkgText);
   let note = null;
@@ -508,19 +511,80 @@ function diagnosticsForPackageJson(text, results, { recommended, decisions } = {
   return out;
 }
 
+function parseYamlErrorLine(msg) {
+  const m = msg.match(/:(\d+): /);
+  if (!m) return { line: 0, detail: msg };
+  return {
+    line: Math.max(0, Number(m[1]) - 1),
+    detail: msg.slice(m.index + m[0].length) || msg,
+  };
+}
+
+function workspaceWarning({ line, risk, state, message, title, detail, advice, extra }) {
+  return {
+    line,
+    severity: 'warning',
+    risk,
+    state,
+    ...extra,
+    message,
+    explain: [title, '', detail, '', ACTIONS_SLOT, '', `**What to do** - ${advice}`].join('\n'),
+  };
+}
+
 // pnpm keeps its allowlist outside package.json, so the entries worth a second
 // look (a standing override, or something OSV has flagged since it was
-// approved) are anchored on their own line in pnpm-workspace.yaml. Undecided
-// packages are not here by definition: they have no allowBuilds line to point at.
+// approved) are anchored on their own line in pnpm-workspace.yaml (preferring
+// permissions.<pkg>.build over allowBuilds). Shadowed allowBuilds lines also
+// get a warning because pnpm ignores them.
 function diagnosticsForWorkspaceYaml(yamlText, results, { recommended, decisions } = {}) {
   const known = decisions || readDecisions('{}', yamlText);
   const out = [];
+  let ws = null;
+  let parseErr = null;
+  if (yamlText) {
+    try {
+      ws = pnpmYaml.inspectPnpmWorkspaceText(yamlText);
+    } catch (err) {
+      parseErr = err;
+    }
+  }
   for (const r of results) {
     const state = stateFor(r, known, recommended);
     if (state !== 'override' && state !== 'alarm') continue;
-    const line = findYamlKeyLine(yamlText, r.name);
+    const line = ws ? lineInWorkspace(ws, r.name) : findYamlKeyLine(yamlText, r.name);
     if (line < 0) continue;
     out.push(toDiagnostic(r, state, line));
+  }
+  if (ws && ws.shadowed.length > 0) {
+    for (const pkg of ws.shadowed) {
+      const line = ws.allowBuildLines[pkg];
+      if (line === undefined || line < 0) continue;
+      const permVal = ws.permissions.buildEntries[pkg];
+      const abVal = ws.allowBuilds[pkg];
+      out.push(workspaceWarning({
+        line,
+        risk: 'SHADOWED',
+        state: 'shadowed',
+        extra: { shadowed: pkg },
+        message: `allowBuilds entry for ${pkg} (${abVal}) is shadowed by permissions.${pkg}.build (${permVal}); pnpm ignores this line.`,
+        title: `**Shadowed allowBuilds entry (\`${pkg}\`)**`,
+        detail: `\`permissions.${pkg}.build: ${permVal}\` takes precedence over \`allowBuilds.${pkg}: ${abVal}\`, so pnpm ignores this \`allowBuilds\` line.`,
+        advice: 'remove this redundant line from `allowBuilds`, or run `npx npm-script-lens sync --write` (or use Approve/Block in VS Code) to clean it up.',
+      }));
+    }
+  }
+  if (parseErr) {
+    const { line, detail } = parseYamlErrorLine(String((parseErr && parseErr.message) || parseErr || 'invalid YAML'));
+    out.push(workspaceWarning({
+      line,
+      risk: 'PARTIAL',
+      state: 'partial',
+      message: `npm-script-lens could not parse permissions in pnpm-workspace.yaml (${detail}), so permissions entries were not evaluated.`,
+      title: '**Could not parse `permissions` in pnpm-workspace.yaml**',
+      detail: `${detail}.`,
+      advice: 'fix the syntax error in `permissions` so npm-script-lens and pnpm read the same rules.',
+    }));
   }
   return out;
 }

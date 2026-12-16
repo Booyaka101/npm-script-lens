@@ -444,12 +444,38 @@ test('pnpm sync: double-quoted scoped names and CRLF preserve writer surrounding
     workspace.replace('pkga: true', 'pkga: false'));
 });
 
-test('pnpm sync: refuses plain or quoted top-level permissions before writing', async () => {
+test('pnpm sync: supports plain or quoted top-level block permissions and cleans shadowed allowBuilds', async () => {
   for (const [index, declaration] of ['permissions:\n  pkga:\n    build: true\n',
-    "'permissions':\n  pkga:\n    build: true\n", '"permissions":\r\n  pkga:\r\n    build: true\r\n',
-    'permissions: {pkga: {build: true}}\n', "'permissions': {pkga: {build: true}}\n",
-    '"permissions" \t: {pkga: {build: true}}\r\n'].entries()) {
-    const dir = writePnpmProj(`pnpm-permissions-${index}`,
+    "'permissions':\n  pkga:\n    build: true\n", '"permissions":\r\n  pkga:\r\n    build: true\r\n'].entries()) {
+    const dir = writePnpmProj(`pnpm-permissions-ok-${index}`,
+      ['pkga@1.0.0'], `allowBuilds:\n  pkga: true\n${declaration}`);
+    const file = path.join(dir, 'pnpm-workspace.yaml');
+    const before = fs.readFileSync(file);
+    const check = await runCli(['sync', '--manager', 'pnpm', '--path', dir, '--no-cache', '--check']);
+    assert.strictEqual(check.status, 1, check.stdout + check.stderr);
+    assert.ok(check.stdout.includes('# permissions sync (pnpm)'), check.stdout);
+    assert.match(check.stderr, /shadowed by permissions\.<pkg>\.build: pkga/);
+    assert.deepStrictEqual(fs.readFileSync(file), before, '--check must not modify workspace');
+
+    const write = await runCli(['sync', '--manager', 'pnpm', '--path', dir, '--no-cache', '--write']);
+    assert.strictEqual(write.status, 0, write.stdout + write.stderr);
+    const after = fs.readFileSync(file, 'utf8');
+    assert.ok(!after.includes('allowBuilds:'), 'shadowed allowBuilds cleaned when empty');
+    assert.match(after, /build: false/, 'malicious pkga revoked to false under permissions');
+
+    const clean = await runCli(['sync', '--manager', 'pnpm', '--path', dir, '--no-cache', '--check']);
+    assert.strictEqual(clean.status, 0, clean.stdout + clean.stderr);
+  }
+});
+
+test('pnpm sync: refuses unparseable flow/anchor permissions before network or writes', async () => {
+  for (const [index, declaration] of ['permissions: {pkga: {build: true}}\n',
+    "'permissions': {pkga: {build: true}}\n",
+    '"permissions" \t: {pkga: {build: true}}\r\n',
+    'permissions: &p\n  pkga:\n    build: true\n',
+    'permissions:\n\tpkga:\n\t\tbuild: true\n',
+    'permissions:\n  pkga:\n    build: "yes"\n'].entries()) {
+    const dir = writePnpmProj(`pnpm-permissions-bad-${index}`,
       ['pkga@1.0.0'], `allowBuilds:\n  pkga: true\n${declaration}`);
     const files = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'];
     const before = files.map((f) => fs.readFileSync(path.join(dir, f)));
@@ -457,11 +483,93 @@ test('pnpm sync: refuses plain or quoted top-level permissions before writing', 
       requests = [];
       const out = await runCli(['sync', '--manager', 'pnpm', '--path', dir, '--no-cache', ...flags]);
       assert.strictEqual(out.status, 2, out.stdout + out.stderr);
-      assert.match(out.stderr, /permissions\.build.*outranks allowBuilds.*unsupported/);
+      assert.match(out.stderr, /error:/);
       assert.deepStrictEqual(files.map((f) => fs.readFileSync(path.join(dir, f))), before);
       assert.deepStrictEqual(requests, [], 'unsupported permissions must fail before network access');
     }
   }
+});
+
+test('pnpm sync: worked example retains drizzle-kit, keeps skills on removed-dep, drops pure-build, adds new SAFE dep', async () => {
+  const dir = writePnpmProj('pnpm-worked-example', ['pkgc@1.0.0', 'toolpkg@1.0.0', 'usehelper@1.0.0'], [
+    '# workspace config',
+    'packages:',
+    '  - "apps/*"',
+    'permissions:',
+    '  pkgc:',
+    '    build: true # kept',
+    '    skills: [guide]',
+    '  removed-dep:',
+    '    build: true',
+    '    skills: false',
+    '  pure-build:',
+    '    build: true',
+  ].join('\r\n') + '\r\n');
+  // pkgc@1.0.0 is LOW (kept true); usehelper@1.0.0 is SAFE (added true); toolpkg@1.0.0 has no install script.
+  const file = path.join(dir, 'pnpm-workspace.yaml');
+  const check = await runCli(['sync', '--path', dir, '--no-cache', '--no-trust', '--check']);
+  assert.strictEqual(check.status, 1, check.stdout + check.stderr);
+  assert.ok(check.stdout.includes('# permissions sync (pnpm)'), check.stdout);
+  assert.ok(check.stdout.includes('1 current, 1 new, 2 removed, 0 changed.'), check.stdout);
+  assert.ok(check.stdout.includes('`removed-dep` (removed `build`; kept other permissions)'), check.stdout);
+  assert.ok(check.stdout.includes('- `pure-build`'), check.stdout);
+  assert.ok(check.stdout.includes('- new: `usehelper` SAFE → true'), check.stdout);
+
+  const write = await runCli(['sync', '--path', dir, '--no-cache', '--no-trust', '--write']);
+  assert.strictEqual(write.status, 0, write.stdout + write.stderr);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), [
+    '# workspace config',
+    'packages:',
+    '  - "apps/*"',
+    'permissions:',
+    '  pkgc:',
+    '    build: true # kept',
+    '    skills: [guide]',
+    '  removed-dep:',
+    '    skills: false',
+    '  usehelper:',
+    '    build: true',
+  ].join('\r\n') + '\r\n');
+
+  const clean = await runCli(['sync', '--path', dir, '--no-cache', '--no-trust', '--check']);
+  assert.strictEqual(clean.status, 0, clean.stdout + clean.stderr);
+  assert.ok(clean.stdout.includes('2 current, 0 new, 0 removed, 0 changed.'), clean.stdout);
+});
+
+test('pnpm sync: permissions.build overrides allowBuilds and skills-only entries count as undecided', async () => {
+  const dir = writePnpmProj('pnpm-precedence-sync', ['pkga@1.0.0', 'pkgc@1.0.0'], [
+    'allowBuilds:',
+    '  pkga: true',
+    'permissions:',
+    '  pkga:',
+    '    build: false',
+    '  pkgc:',
+    '    skills: [guide]',
+  ].join('\n') + '\n');
+  const check = await runCli(['sync', '--path', dir, '--no-cache', '--check']);
+  assert.strictEqual(check.status, 1, check.stdout + check.stderr);
+  assert.ok(check.stdout.includes('1 current, 1 new, 0 removed, 0 changed.'), check.stdout);
+  assert.match(check.stderr, /shadowed by permissions\.<pkg>\.build: pkga/);
+
+  const write = await runCli(['sync', '--path', dir, '--no-cache', '--write']);
+  assert.strictEqual(write.status, 0, write.stdout + write.stderr);
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'utf8'), [
+    'permissions:',
+    '  pkga:',
+    '    build: false',
+    '  pkgc:',
+    '    build: true',
+    '    skills: [guide]',
+  ].join('\n') + '\n');
+});
+
+test('pnpm sync --pnpm-permissions migrates allowBuilds into permissions cleanly', async () => {
+  const dir = writePnpmProj('pnpm-migrate-optin', ['pkgc@1.0.0'], 'allowBuilds:\n  pkgc: true\n');
+  const out = await runCli(['sync', '--path', dir, '--no-cache', '--no-trust', '--pnpm-permissions', '--write']);
+  assert.strictEqual(out.status, 0, out.stdout + out.stderr);
+  assert.ok(out.stdout.includes('# permissions sync (pnpm)'), out.stdout);
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'utf8'),
+    'permissions:\n  pkgc:\n    build: true\n');
 });
 
 test('pnpm sync: workspace read errors exit 2 before auditing or changing project files', async () => {
@@ -486,6 +594,85 @@ test('pnpm sync: permissions comments, nested keys and longer keys do not trigge
   const out = await runCli(['sync', '--path', dir, '--no-cache', '--write']);
   assert.strictEqual(out.status, 0, out.stdout + out.stderr);
   assert.strictEqual(fs.readFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'utf8'), workspace.replace('pkga: true', 'pkga: false'));
+});
+
+test('pnpm sync: keeps active selectors (||, glob, crate, git, tarball) and prunes stale selectors', async () => {
+  const dir = makeProj('pnpm-selectors-sync');
+  fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), [
+    "lockfileVersion: '9.0'",
+    'packages:',
+    "  'pkgc@1.0.0': {}",
+    "  '@scope/pkga@1.0.0': {}",
+    "  'cargo-nextest@crate:0.9.87':",
+    '    resolution: {type: crate}',
+    "  'bar@git+https://github.com/org/bar.git#abc123':",
+    "    resolution: {type: git, repo: 'https://github.com/org/bar.git', commit: abc123}",
+    "  'tgzpkg@https://example.com/tgzpkg-1.0.0.tgz':",
+    "    resolution: {tarball: 'https://example.com/tgzpkg-1.0.0.tgz'}",
+  ].join('\n') + '\n');
+  const wsFile = path.join(dir, 'pnpm-workspace.yaml');
+  const activeWs = [
+    'permissions:',
+    '  "@scope/*":',
+    '    build: true',
+    '  "bar@git+https://github.com/org/bar.git#abc123":',
+    '    build: true',
+    '  "crate:cargo-nextest":',
+    '    build: true',
+    '  "pkgc@1.0.0 || 2.0.0":',
+    '    build: true',
+    '  "tgzpkg@https://example.com/tgzpkg-1.0.0.tgz":',
+    '    build: true',
+  ].join('\n') + '\n';
+  fs.writeFileSync(wsFile, activeWs);
+
+  const clean = await runCli(['sync', '--path', dir, '--no-cache', '--no-trust', '--check']);
+  assert.strictEqual(clean.status, 0, clean.stdout + clean.stderr);
+  assert.ok(clean.stdout.includes('5 current, 0 new, 0 removed, 0 changed.'), clean.stdout);
+
+  // Add stale selectors and verify --check flags drift and --write drops only the stale ones.
+  fs.writeFileSync(wsFile, activeWs + [
+    '  "@removed/*":',
+    '    build: true',
+    '  "bar@git+https://github.com/org/bar.git#deadbeef":',
+    '    build: true',
+    '  "crate:gone-crate":',
+    '    build: true',
+    '  "pkgc@9.0.0 || 9.1.0":',
+    '    build: true',
+  ].join('\n') + '\n');
+
+  const drift = await runCli(['sync', '--path', dir, '--no-cache', '--no-trust', '--check']);
+  assert.strictEqual(drift.status, 1, drift.stdout + drift.stderr);
+  assert.ok(drift.stdout.includes('5 current, 0 new, 4 removed, 0 changed.'), drift.stdout);
+
+  const write = await runCli(['sync', '--path', dir, '--no-cache', '--no-trust', '--write']);
+  assert.strictEqual(write.status, 0, write.stdout + write.stderr);
+  assert.strictEqual(fs.readFileSync(wsFile, 'utf8'), activeWs);
+
+  const after = await runCli(['sync', '--path', dir, '--no-cache', '--no-trust', '--check']);
+  assert.strictEqual(after.status, 0, after.stdout + after.stderr);
+});
+
+test('pnpm sync: revokes malicious exact version selector and pins denial under broad glob', async () => {
+  // Exact version selector matching only malicious pkga@1.0.0 is flipped to false.
+  const exactDir = writePnpmProj('pnpm-mal-exact-sel', ['pkga@1.0.0'],
+    'permissions:\n  "pkga@1.0.0":\n    build: true\n');
+  const exactWrite = await runCli(['sync', '--path', exactDir, '--no-cache', '--write']);
+  assert.strictEqual(exactWrite.status, 0, exactWrite.stdout + exactWrite.stderr);
+  assert.ok(exactWrite.stdout.includes('- changed: `pkga@1.0.0` true -> false (known malicious)'), exactWrite.stdout);
+  assert.match(fs.readFileSync(path.join(exactDir, 'pnpm-workspace.yaml'), 'utf8'), /"pkga@1\.0\.0":\n {4}build: false/);
+
+  // Broad glob covering both clean pkgc@1.0.0 and malicious pkga@1.0.0 keeps glob and adds pkga@1.0.0: false.
+  const globDir = writePnpmProj('pnpm-mal-glob-sel', ['pkga@1.0.0', 'pkgc@1.0.0'],
+    'permissions:\n  "pkg*":\n    build: true\n');
+  const globWrite = await runCli(['sync', '--path', globDir, '--no-cache', '--write']);
+  assert.strictEqual(globWrite.status, 0, globWrite.stdout + globWrite.stderr);
+  const globAfter = fs.readFileSync(path.join(globDir, 'pnpm-workspace.yaml'), 'utf8');
+  assert.match(globAfter, /"pkg\*":\n {4}build: true/);
+  assert.match(globAfter, /"pkga@1\.0\.0":\n {4}build: false/);
+  const globClean = await runCli(['sync', '--path', globDir, '--no-cache', '--check']);
+  assert.strictEqual(globClean.status, 0, globClean.stdout + globClean.stderr);
 });
 
 test('approve: interactive decisions are written to package.json', async () => {

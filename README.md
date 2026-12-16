@@ -4,7 +4,7 @@
 
 _The install-script-approval tool for **npm · pnpm · yarn · bun**, from your **CLI**, **CI**, **editor**, and **AI agent**._
 
-Since [npm v12 (July 8, 2026)](https://github.blog/changelog/2026-07-08-npm-install-time-security-and-gat-bypass2fa-deprecation/), dependency lifecycle scripts (`preinstall`, `install`, `postinstall`) and implicit `node-gyp` builds **no longer run unless explicitly allowed** via the `allowScripts` field in `package.json`. [git and remote-URL dependencies **no longer resolve at all**](#git-and-remote-dependencies-the-other-two-npm-v12-flips) unless opted in via `allow-git`/`allow-remote`. And npm isn't alone: **pnpm** (`allowBuilds`), **yarn** Berry (`dependenciesMeta.built`), and **bun** (`trustedDependencies`) all made install scripts opt-in too. That leaves every team, on every package manager, staring at a list of package names asking: *which of these are safe to approve?*
+Since [npm v12 (July 8, 2026)](https://github.blog/changelog/2026-07-08-npm-install-time-security-and-gat-bypass2fa-deprecation/), dependency lifecycle scripts (`preinstall`, `install`, `postinstall`) and implicit `node-gyp` builds **no longer run unless explicitly allowed** via the `allowScripts` field in `package.json`. [git and remote-URL dependencies **no longer resolve at all**](#git-and-remote-dependencies-the-other-two-npm-v12-flips) unless opted in via `allow-git`/`allow-remote`. And npm isn't alone: **pnpm** (`allowBuilds` / `permissions`), **yarn** Berry (`dependenciesMeta.built`), and **bun** (`trustedDependencies`) all made install scripts opt-in too. That leaves every team, on every package manager, staring at a list of package names asking: *which of these are safe to approve?*
 
 `npm-script-lens` answers that with evidence, not vibes: the review-report mode the community asked for in [npm/rfcs#897](https://github.com/npm/rfcs/issues/897). For every package in your lockfile (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` (classic and berry), `pnpm-lock.yaml`, or `bun.lock`) it:
 
@@ -1054,6 +1054,8 @@ The pending set comes from your own npm when it can answer: with npm ≥ 12, `re
 
 `--output-allowscripts` merges version-pinned entries for every reviewed package into `package.json`, preserving existing decisions: SAFE/LOW default to `true`, HIGH/MEDIUM and OSV-flagged packages to `false`, so flip after reading the evidence. `--json` emits the whole review (pending, risk, content, suggested block) for scripting. `NPM_SCRIPT_LENS_NPM` overrides which npm the dry-run uses.
 
+For dependencies shipping agent skills (`skills/<name>/SKILL.md`, up to 3 levels deep per pnpm 12.18+), `review` also extracts each skill's frontmatter, flags shell execution, external URLs, credential references, and prompt-override patterns, and reports the effective `permissions.<pkg>.skills` and `skills.dirs: []` status in both terminal and `--json` output.
+
 ## allow: pre-approve the safe packages, hold the risky ones, in any package manager
 
 `allow` runs the scan and splits every package that has install-time scripts into two buckets, the ones behavioral analysis found harmless (SAFE/LOW) go straight into the allowlist; everything that spawns processes, reaches the network, is known-malicious, or couldn't be fetched (MEDIUM/HIGH) is held back in a `_review` list for a human. It emits the block in **your package manager's native format**, auto-detected from the lockfile, on stdout, with a one-line summary on stderr:
@@ -1070,14 +1072,14 @@ Every major package manager adopted the same "scripts are opt-in, keep an allowl
 | manager | allowlist | file | `allow --write` target |
 |---|---|---|---|
 | **npm** 12 | `allowScripts: { "pkg@1.2.3": true }` | package.json | package.json |
-| **pnpm** 10.26+/11 | `allowBuilds: { pkg: true }` | pnpm-workspace.yaml | pnpm-workspace.yaml (comment-preserving) |
+| **pnpm** 10.26+/11/12+ | `allowBuilds: { pkg: true }` or `permissions.<pkg>.build` (12.11+) | pnpm-workspace.yaml | pnpm-workspace.yaml (comment-preserving) |
 | **yarn** Berry | `dependenciesMeta.<pkg>.built: true` | package.json | package.json + `enableScripts: false` in .yarnrc.yml |
 | **bun** | `trustedDependencies: ["pkg"]` | package.json | package.json |
 
 ```jsonc
-// npm project → allowScripts (version-pinned)
+// npm project -> allowScripts (version-pinned)
 { "allowScripts": { "core-js@3.38.1": true }, "_review": ["sharp@0.32.6"] }
-// pnpm project → allowBuilds (by name)
+// pnpm project -> allowBuilds (or permissions.<pkg>.build when permissions: is present / --pnpm-permissions)
 { "allowBuilds": { "core-js": true }, "_review": ["sharp@0.32.6"] }
 ```
 
@@ -1153,16 +1155,72 @@ npx npm-script-lens approve          # step through risky packages interactively
 
 ### pnpm: recheck approvals before installation
 
-For a legacy `allowBuilds` workspace, run the check **before installing
-dependencies**, inspect the proposal, then explicitly write and commit it:
+Supports both `allowBuilds` (pnpm 10.26+ and 11) and `permissions.<pkg>.build`
+(pnpm 12.11+, written by `pnpm approve` / `pnpm permissions approve`). Run the
+check **before installing dependencies**, inspect the proposal, then explicitly
+write and commit it:
 
 ```bash
-npx npm-script-lens@1.18.1 sync --manager pnpm --check
-npx npm-script-lens@1.18.1 sync --manager pnpm --write
+npx npm-script-lens@1.20.0 sync --manager pnpm --check
+npx npm-script-lens@1.20.0 sync --manager pnpm --write
 git diff -- pnpm-workspace.yaml
 git add pnpm-workspace.yaml
 git commit -m "Reconcile pnpm build approvals"
 ```
+
+When `pnpm-workspace.yaml` already contains a `permissions:` block (or when you
+pass `--pnpm-permissions` to `allow`, `review`, or `sync`), writes target
+`permissions.<pkg>.build` while keeping `skills:` and any other sibling
+capability keys intact. When `permissions:` is absent, writes stay in
+`allowBuilds:` so older projects do not churn. For reads across `allow`,
+`review`, and `sync`, any boolean `permissions.<pkg>.build` outranks
+`allowBuilds[pkg]`, and packages under `permissions:` that only set `skills:`
+without `build:` still count as undecided for install scripts.
+
+During `sync --write` on a `permissions:` workspace, pruning a stale package
+deletes only `build:` when `skills:` or other capability keys are present, drops
+the package entry completely when `build:` was its only key, adds new scripted
+dependencies under `permissions.<pkg>.build`, and cleans stale overlapping
+`allowBuilds` entries that `permissions` already governs.
+
+Captured output from a real `pnpm@12.29.0` workspace (`core-js@3.38.1` +
+`esbuild@0.25.0`, starting with `allowBuilds: { esbuild: false }` shadowed by
+`permissions.esbuild.build: true` with `skills: [guide]`, plus stale
+`removed-dep: { build: true, skills: false }` and `pure-build: { build: true }`):
+
+````text
+$ npm-script-lens sync --check
+warning: allowBuilds entries shadowed by permissions.<pkg>.build: esbuild
+# permissions sync (pnpm)
+
+1 current, 1 new, 2 removed, 0 changed.
+
+Removed (no longer in the lockfile or no longer scripted):
+- `removed-dep` (removed `build`; kept other permissions)
+- `pure-build`
+
+- new: `core-js` LOW → true
+
+Shadowed `allowBuilds` entries (overridden by `permissions.<pkg>.build`): `esbuild`
+
+```json
+{
+  "permissions": {
+    "core-js": {
+      "build": true
+    },
+    "esbuild": {
+      "build": true
+    }
+  }
+}
+```
+````
+
+Running `sync --write` updates `pnpm-workspace.yaml` to keep `esbuild` and
+`removed-dep`'s `skills: false` intact, drops `pure-build` and the shadowed
+`allowBuilds` entry, and adds `core-js` with `build: true`, after which
+`pnpm install` completes with `2 dependencies were built: core-js@3.38.1 and esbuild@0.25.0`.
 
 pnpm sync preserves nonmalicious manual decisions, including approved HIGH-risk
 builds, without reapplying policy to them. If OSV now marks **any locked version**
@@ -1203,26 +1261,37 @@ Registry/package read failures retain the existing conservative audit behavior.
 They deny new names but do not revoke historical manual approvals on their own.
 Dependency lifecycle scripts are read, never executed.
 
-**Supported legacy format only.** The pnpm adapter is a line-based reader and
-writer, not a general YAML parser or pnpm matcher engine:
+**Supported pnpm YAML formats, selectors, and conservative bounds.** The pnpm adapter is a
+dependency-free, line-preserving YAML reader and writer paired with a pnpm selector matcher
+(`src/pnpm-selectors.js`):
 
-- Use an unquoted, column-zero `allowBuilds:` block with indented, bare or
-  JSON-style double-quoted package names and literal `true`/`false` values.
-  Double-quoted scoped names and CRLF input are supported.
-- Flow mappings, anchors, aliases, merge keys, duplicate keys, single-quoted
-  entry names, inline entry comments and quoted `allowBuilds` keys are not
-  reliably round-tripped. A blank line ends the managed block. Do not use
-  `--write` on these layouts; normalize them or reconcile manually. A write
-  replaces the managed block, not its internal formatting or comments. Other
-  keys, surrounding comments and line endings retain their existing bytes.
-- Version selectors, `||` alternatives, wildcard and git/tarball matchers are
-  not evaluated. Sync compares exact package names and may treat those matcher
-  entries as stale. Review them manually rather than using this writer.
-- Since pnpm 12.11.0, [`permissions.build` outranks `allowBuilds`](https://pnpm.io/settings/build#permissions).
-  Sync rejects column-zero `permissions:`, `'permissions':` and `"permissions":`
-  declarations, including inline values, with exit 2 before writing. This is
-  a conservative legacy-format guard, not general YAML validation. Permissions
-  reconciliation and older `onlyBuiltDependencies` layouts are unsupported.
+- `allowBuilds`: column-zero `allowBuilds:` blocks with bare or quoted package
+  keys (`"@scope/pkg": true`, `'@scope/pkg': true`), literal `true`/`false`
+  values, and optional inline comments are read cleanly. Writes emit unquoted
+  or double-quoted package keys, preserving other keys, surrounding comments,
+  and CRLF/LF line endings. A blank line ends the `allowBuilds` block.
+- `permissions`: column-zero `permissions:` (flat `permissions.<pkg>.build` and
+  pnpm 12.24+ `permissions.rules` / `permissions.unused`), quoted package keys
+  (`'@scope/pkg':`, `"pkg@1.2.3":`, git URLs, `crate:name`), inline comments,
+  flow or multi-line `skills:` and sibling properties, and single-line package
+  flow entries (`{ build: true, skills: [guide] }`) are read and preserved on
+  write.
+- Selector evaluation: `sync`, `review`, and `allow` evaluate exact version
+  selectors (`pkg@1.2.3`, stripping SemVer `+build` metadata), `||` version
+  alternatives (`nx@21.6.4 || 21.6.5`), glob patterns (`@scope/*`, `*-plugin`),
+  pnpm 12.29+ `crate:<name>` and `<name>@crate:<version>` selectors, and git or
+  tarball URL selectors against locked dependencies. Active selectors are
+  preserved rather than pruned as stale; exact malicious selectors flip to
+  `false`, and malicious versions matched by a broad glob gain a pinned
+  `name@version: false` denial.
+- Top-level flow `permissions: { ... }`, YAML anchors (`&`), aliases (`*`), merge
+  keys (`<<:`), tab indentation, multi-line package flow mappings, duplicate
+  package or `build` keys, and non-boolean `build` values are rejected
+  conservatively with exit 2 before network requests or writes. Older
+  `onlyBuiltDependencies` layouts remain unsupported.
+- VS Code parity: `editors/vscode` bundles the same `pnpm-yaml.js` helper, so
+  in-editor squiggles, shadowed `allowBuilds` warnings, and quick-fixes on
+  `pnpm-workspace.yaml` match the CLI byte-for-byte.
 
 The best first rollout is one dependency-update PR: add the pre-install
 `sync --manager pnpm --check` step, review its proposal, and commit the explicit
@@ -1360,7 +1429,7 @@ npx npm-script-lens doctor          # does this build still understand your npm?
 npx npm-script-lens doctor --json   # machine-readable, for scripts/CI
 ```
 
-`doctor` probes your local npm and reports each contract assumption: version, allowScripts enforcement, a parser self-test, a live dry-run shape check, and each npm-bug detector's upstream status, then **exits 1 on genuine drift** (an npm output shape this build no longer recognizes). Under the hood:
+`doctor` probes your local npm and reports each contract assumption: version, allowScripts enforcement, a parser self-test, a live dry-run shape check, and each npm-bug detector's upstream status, then **exits 1 on genuine drift** (an npm output shape this build no longer recognizes). In pnpm workspaces, `doctor` also warns on `allowBuilds` entries shadowed by `permissions.<pkg>.build` (recommending `npx npm-script-lens sync --write`) and surfaces malformed `pnpm-workspace.yaml` parse errors cleanly. Under the hood:
 
 - Every npm coupling lives in one file (`src/npm-contract.js`), a future npm change is a one-line patch, not a hunt.
 - `review` **warns loudly and falls back** instead of silently trusting an unfamiliar npm answer as "nothing pending".

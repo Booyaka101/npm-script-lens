@@ -433,3 +433,121 @@ test('action ci-check: passes (exit 0 + ✅ summary) when allowScripts already p
   assert.ok(out.stdout.includes('allowScripts check passed'), out.stdout);
   assert.ok(fs.readFileSync(summary, 'utf8').includes('✅ npm v12 allowScripts check'), out.stdout);
 });
+
+
+test('allow excludes packages decided in permissions.<pkg>.build, keeps skills-only pending, and writes permissions', async () => {
+  const dir = writePnpm('pnpmpermallow', ['low1@1.0.0', 'low2@1.0.0', 'low3@1.0.0', 'highpkg@1.0.0']);
+  const wsFile = path.join(dir, 'pnpm-workspace.yaml');
+  fs.writeFileSync(wsFile, [
+    '# keep comment',
+    'permissions:',
+    '  low1:',
+    '    build: true',
+    '    skills: [guide]',
+    '  low2:',
+    '    skills: false',
+    '  highpkg:',
+    '    build: false',
+  ].join('\n') + '\n');
+
+  const dry = await runCli(['allow', '--path', dir, '--no-trust']);
+  assert.strictEqual(dry.status, 0, dry.stderr);
+  const j = JSON.parse(dry.stdout);
+  assert.ok('permissions' in j && !('allowBuilds' in j), dry.stdout);
+  assert.deepStrictEqual(j.permissions, { low2: { build: true }, low3: { build: true } });
+  assert.deepStrictEqual(j._review, [], 'already-denied highpkg is excluded');
+
+  const write = await runCli(['allow', '--path', dir, '--no-trust', '--write']);
+  assert.strictEqual(write.status, 0, write.stderr);
+  const after = fs.readFileSync(wsFile, 'utf8');
+  assert.ok(after.includes('# keep comment'), after);
+  assert.ok(after.includes('  low1:\n    build: true\n    skills: [guide]'), after);
+  assert.ok(after.includes('  low2:\n    build: true\n    skills: false'), after);
+  assert.ok(after.includes('  low3:\n    build: true'), after);
+  assert.ok(after.includes('  highpkg:\n    build: false'), after);
+});
+
+test('allow --write --pnpm-permissions opts an unconfigured pnpm repo into permissions', async () => {
+  const dir = writePnpm('pnpmpermoptin', ['low1@1.0.0', 'highpkg@1.0.0']);
+  const out = await runCli(['allow', '--path', dir, '--no-trust', '--pnpm-permissions', '--write']);
+  assert.strictEqual(out.status, 0, out.stderr);
+  const j = JSON.parse(out.stdout);
+  assert.deepStrictEqual(j.permissions, { low1: { build: true } });
+  assert.deepStrictEqual(j._review, ['highpkg@1.0.0']);
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'utf8'),
+    'permissions:\n  low1:\n    build: true\n');
+});
+
+test('review --json and --output-allowscripts honor permissions.<pkg>.build precedence and preserve skills', async () => {
+  const dir = writePnpm('pnpmpermreview', ['low1@1.0.0', 'low2@1.0.0', 'highpkg@1.0.0']);
+  const wsFile = path.join(dir, 'pnpm-workspace.yaml');
+  fs.writeFileSync(wsFile, [
+    'allowBuilds:',
+    '  highpkg: false',
+    '  low1: false',
+    'permissions:',
+    '  low1:',
+    '    build: true',
+    '    skills: [guide]',
+    '  low2:',
+    '    skills: [helper]',
+  ].join('\n') + '\n');
+
+  const rev = await runCli(['review', '--path', dir, '--no-trust', '--json']);
+  assert.strictEqual(rev.status, 0, rev.stderr);
+  assert.match(rev.stderr, /shadowed by permissions\.<pkg>\.build: low1/);
+  const j = JSON.parse(rev.stdout);
+  assert.strictEqual(j.source, 'lockfile + permissions (pnpm)');
+  assert.deepStrictEqual(j.pending.map((p) => p.name), ['low2'], 'low1 covered by permissions, highpkg by allowBuilds, low2 skills-only still pending');
+  assert.deepStrictEqual(j.permissions, { low2: { build: true } });
+  assert.ok(!('allowBuilds' in j), rev.stdout);
+
+  const write = await runCli(['review', '--path', dir, '--no-trust', '--output-allowscripts']);
+  assert.strictEqual(write.status, 0, write.stderr);
+  assert.ok(write.stderr.includes('wrote 1 permissions entry'), write.stderr);
+  const yaml = fs.readFileSync(wsFile, 'utf8');
+  assert.ok(yaml.includes('  low2:\n    build: true\n    skills: [helper]'), yaml);
+  assert.ok(!yaml.includes('low1: false'), 'shadowed allowBuilds.low1 cleaned when writing');
+  assert.ok(yaml.includes('allowBuilds:\n  highpkg: false'), 'non-overlapping allowBuilds kept');
+});
+
+
+test('allow --input excludes packages decided in permissions.<pkg>.build for --path pnpm project', async () => {
+  const dir = writePnpm('pnpmperminput', ['low1@1.0.0', 'low2@1.0.0', 'highpkg@1.0.0']);
+  const auditOut = await runCli(['audit', '--path', dir, '--no-trust', '--json']);
+  assert.strictEqual(auditOut.status, 0, auditOut.stderr);
+  const auditFile = path.join(tmp, 'pnpm-audit.json');
+  fs.writeFileSync(auditFile, auditOut.stdout);
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'permissions:\n  low1:\n    build: true\n  highpkg:\n    build: false\n');
+  const out = await runCli(['allow', '--input', auditFile, '--path', dir], { NPM_SCRIPT_LENS_REGISTRY: 'http://127.0.0.1:1' });
+  assert.strictEqual(out.status, 0, out.stderr);
+  const j = JSON.parse(out.stdout);
+  assert.deepStrictEqual(j.permissions, { low2: { build: true } });
+  assert.deepStrictEqual(j._review, []);
+});
+
+test('review and allow honor pnpm selectors (name@version, ||, globs) in permissions and allowBuilds', async () => {
+  const dir = writePnpm('pnpmselectors', ['low1@1.0.0', 'low2@1.0.0', 'low3@1.0.0', 'highpkg@1.0.0']);
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), [
+    'allowBuilds:',
+    '  "low2@1.0.0 || 2.0.0": true',
+    'permissions:',
+    '  "low1@1.0.0":',
+    '    build: true',
+    '  "low3@9.9.9":',
+    '    build: true',
+    '  "high*":',
+    '    build: false',
+  ].join('\n') + '\n');
+
+  const rev = await runCli(['review', '--path', dir, '--no-trust', '--json']);
+  assert.strictEqual(rev.status, 0, rev.stderr);
+  const rj = JSON.parse(rev.stdout);
+  assert.deepStrictEqual(rj.pending.map((p) => p.name), ['low3'], 'low1 (exact), low2 (||), highpkg (glob) covered; low3@1.0.0 uncovered by low3@9.9.9');
+
+  const allow = await runCli(['allow', '--path', dir, '--no-trust']);
+  assert.strictEqual(allow.status, 0, allow.stderr);
+  const aj = JSON.parse(allow.stdout);
+  assert.deepStrictEqual(aj.permissions, { low3: { build: true } });
+  assert.deepStrictEqual(aj._review, []);
+});

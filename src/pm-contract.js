@@ -18,6 +18,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { readNpmrcKeys, mergeNpmrc } = require('./npmrc');
+const {
+  yamlKey, esc, yamlParts, yamlBody, eolOf, dominantEol, yamlBlockSpan, writeYamlFile,
+  readAllowBuilds, writeAllowBuilds, readPermissions, inspectPnpmWorkspace,
+  writePnpmDecisions, writePnpmFull,
+} = require('./pnpm-yaml');
+const { resolvePnpmDecision, resolvePnpmWorkspaceDecision } = require('./pnpm-selectors');
 
 // --- shared package.json IO (indentation-preserving, like cli.js) ----------
 function readPkg(dir) {
@@ -40,60 +46,6 @@ const names = (approved) => [...new Set(approved.map((d) => d.name))].sort();
 // the indented lines under it) in place, or append one at the end. Everything
 // else, other keys, comments, blank lines, and each line's own EOL, keeps its
 // exact bytes, so a write shows up in git as only the managed keys.
-const yamlKey = (k) => (/^[A-Za-z0-9._-]+$/.test(k) ? k : JSON.stringify(k));
-const unquote = (s) => (s.startsWith('"') ? JSON.parse(s) : s);
-
-const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const yamlParts = (text) => (text.length > 0 ? text.split(/(?<=\n)/) : []);
-const yamlBody = (part) => part.replace(/\r?\n$/, '');
-const eolOf = (part) => (part.match(/\r?\n$/) || [''])[0];
-const dominantEol = (text) => (text.includes('\r\n') ? '\r\n' : '\n');
-
-// [start, end) of `key`'s block: the key line, then every indented line under
-// it. A blank line ends the block, matching how the allowBuilds reader has
-// always drawn it.
-function yamlBlockSpan(parts, key) {
-  const head = new RegExp(`^${esc(key)}\\s*:`);
-  const start = parts.findIndex((p) => head.test(yamlBody(p)));
-  if (start === -1) return null;
-  let end = start + 1;
-  while (end < parts.length && /^\s+\S/.test(yamlBody(parts[end]))) end++;
-  return { start, end };
-}
-
-// blocks: [{ key, lines }], lines[0] being the `key:` line itself. Returns the
-// new text plus which keys were replaced and which had to be appended.
-function mergeYamlBlocks(text, blocks) {
-  const eol = dominantEol(text);
-  const parts = yamlParts(text);
-  const appended = [];
-  const replaced = [];
-  for (const { key, lines } of blocks) {
-    const span = yamlBlockSpan(parts, key);
-    // A one-line key replacing a one-line key keeps its trailing comment: that
-    // comment may be the only record of why the value is what it is. A block
-    // replacing a block has no single line to carry one.
-    const kept = span && lines.length === 1 && span.end - span.start === 1
-      ? (yamlBody(parts[span.start]).match(/\s+#.*$/) || [''])[0]
-      : '';
-    const body = [...lines];
-    body[body.length - 1] += kept;
-    const rendered = body.map((l) => l + eol);
-    if (span) {
-      // the replaced block's last line keeps the EOL it had, so a file with no
-      // trailing newline does not silently gain one
-      rendered[rendered.length - 1] = body[body.length - 1] + eolOf(parts[span.end - 1]);
-      parts.splice(span.start, span.end - span.start, ...rendered);
-      replaced.push(key);
-    } else {
-      if (parts.length > 0 && !eolOf(parts[parts.length - 1])) parts[parts.length - 1] += eol;
-      parts.push(...rendered);
-      appended.push(key);
-    }
-  }
-  return { text: parts.join(''), appended, replaced };
-}
-
 // The scalar after a top-level `key:`, unquoted, or null when the key is
 // absent or opens a block. line is 1-based.
 function readYamlScalar(parts, key) {
@@ -127,48 +79,6 @@ function readYamlList(parts, key) {
     if (m) values.push(unquoteScalar(m[1].replace(/\s+#.*$/, '').trim()));
   }
   return { values, line: span.start + 1 };
-}
-
-function readAllowBuilds(dir) {
-  const file = path.join(dir, 'pnpm-workspace.yaml');
-  if (!fs.existsSync(file)) return {};
-  const parts = yamlParts(fs.readFileSync(file, 'utf8'));
-  const out = {};
-  const span = yamlBlockSpan(parts, 'allowBuilds');
-  if (!span) return out;
-  for (let i = span.start + 1; i < span.end; i++) {
-    const m = yamlBody(parts[i]).match(/^\s+("(?:[^"\\]|\\.)*"|[^:]+?):\s*(true|false)\s*$/);
-    if (m) out[unquote(m[1].trim())] = m[2] === 'true';
-  }
-  return { file, entries: out, start: span.start, lines: parts.map(yamlBody) };
-}
-
-// entries: { name: boolean }. Merged into allowBuilds, or (replace:true) used
-// as the complete block, sync uses replace to drop stale entries.
-function writeAllowBuilds(dir, entries, { replace = false } = {}) {
-  const existing = readAllowBuilds(dir);
-  const merged = replace ? { ...entries } : { ...(existing.entries || {}), ...entries };
-  const block = ['allowBuilds:', ...Object.keys(merged).sort()
-    .map((k) => `  ${yamlKey(k)}: ${merged[k]}`)];
-  return writeYamlFile(dir, 'pnpm-workspace.yaml', [{ key: 'allowBuilds', lines: block }]);
-}
-
-// Merge blocks into <dir>/<name>, creating the file when it does not exist.
-// The note names what happened to the first block, which is what every
-// caller reports.
-function writeYamlFile(dir, name, blocks) {
-  const file = path.join(dir, name);
-  if (!fs.existsSync(file)) {
-    fs.writeFileSync(file, `${blocks.flatMap((b) => b.lines).join('\n')}\n`);
-    return { file, note: `created ${name} with ${blocks.map((b) => b.key).join(' and ')}` };
-  }
-  const before = fs.readFileSync(file, 'utf8');
-  const { text, appended, replaced } = mergeYamlBlocks(before, blocks);
-  if (text !== before) fs.writeFileSync(file, text);
-  const note = replaced.length > 0
-    ? `merged into the existing ${replaced.join(' and ')} block in ${name}`
-    : `appended ${appended.map((k) => `an ${k}`).join(' and ')} block to ${name}`;
-  return { file, note, changed: text !== before };
 }
 
 // --- .yarnrc.yml enableScripts:false ---------------------------------------
@@ -603,6 +513,25 @@ const pkgField = (dir, field) => {
   try { return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))[field]; } catch { return undefined; }
 };
 
+function isPnpmWorkspaceObj(obj) {
+  return Boolean(obj && typeof obj === 'object'
+    && ((obj.permissions && typeof obj.permissions === 'object') || (obj.allowBuilds && typeof obj.allowBuilds === 'object')));
+}
+
+function resolvePnpmEntry(existing, dep) {
+  if (!existing || typeof existing !== 'object') return { decision: null, matchedKey: null, specificity: 0 };
+  return isPnpmWorkspaceObj(existing)
+    ? resolvePnpmWorkspaceDecision(existing, dep)
+    : resolvePnpmDecision(existing, dep);
+}
+
+function pnpmCovers(existing, name, version, dep) {
+  if (!existing || typeof existing !== 'object') return false;
+  if (!dep && !isPnpmWorkspaceObj(existing) && typeof existing[name] === 'boolean') return true;
+  const target = dep || (version ? { name, version } : { name });
+  return resolvePnpmEntry(existing, target).decision !== null;
+}
+
 // --- the manager registry --------------------------------------------------
 // Each adapter: detect (via managerFor) · render/key (allow output) · write /
 // writeDecisions (allow / review) · readExisting + covers (review / sync
@@ -639,15 +568,27 @@ const MANAGERS = {
     readCooldown: (dir) => COOLDOWN_IO.pnpm.read(dir),
     writeCooldown: (dir, opts) => COOLDOWN_IO.pnpm.write(dir, opts),
     cooldown: COOLDOWN.pnpm, label: 'pnpm', allowlistFile: 'pnpm-workspace.yaml', nativeKey: 'allowBuilds',
-    note: 'pnpm keys the allowlist by package name in pnpm-workspace.yaml (allowBuilds, pnpm ≥ 10.26 / v11; older pnpm 10 uses the onlyBuiltDependencies array).',
+    note: 'pnpm keys build permissions by package name in pnpm-workspace.yaml (permissions.<pkg>.build since pnpm 12.11, or allowBuilds in pnpm 10.26+ / v11; permissions.build outranks allowBuilds).',
     keyOf: (name) => name,
-    renderValue: (approved) => sortedMap(Object.fromEntries(names(approved).map((n) => [n, true]))),
-    renderDecisions: (decisions) => sortedMap(Object.fromEntries(decisions.map((d) => [d.name, d.allow]))),
-    readExisting: (dir) => readAllowBuilds(dir).entries || {},
-    covers: (existing, name) => name in existing,
-    writeDecisions: (dir, decisions) => writeAllowBuilds(dir, Object.fromEntries(decisions.map((d) => [d.name, d.allow]))),
-    write(dir, approved) { return this.writeDecisions(dir, approved.map((d) => ({ ...d, allow: true }))); },
-    writeFull: (dir, entries) => writeAllowBuilds(dir, entries, { replace: true }),
+    nativeKeyFor: (dir, opts = {}) => {
+      if (opts && opts.pnpmPermissions) return 'permissions';
+      try { return readPermissions(dir).hasPermissions ? 'permissions' : 'allowBuilds'; } catch { return 'permissions'; }
+    },
+    renderValue: (approved, opts = {}) => {
+      const usePerm = Boolean(opts && (opts.permissions || opts.pnpmPermissions));
+      return sortedMap(Object.fromEntries(names(approved).map((n) => [n, usePerm ? { build: true } : true])));
+    },
+    renderDecisions: (decisions, opts = {}) => {
+      const usePerm = Boolean(opts && (opts.permissions || opts.pnpmPermissions));
+      return sortedMap(Object.fromEntries(decisions.map((d) => [d.name, usePerm ? { build: d.allow } : d.allow])));
+    },
+    readExisting: (dir) => inspectPnpmWorkspace(dir).effective,
+    inspect: (dir) => inspectPnpmWorkspace(dir),
+    resolveDecision: (existing, dep) => resolvePnpmEntry(existing, dep),
+    covers: (existing, name, version, dep) => pnpmCovers(existing, name, version, dep),
+    writeDecisions: (dir, decisions, opts = {}) => writePnpmDecisions(dir, decisions, opts),
+    write(dir, approved, opts = {}) { return this.writeDecisions(dir, approved.map((d) => ({ ...d, allow: true })), opts); },
+    writeFull: (dir, entries, opts = {}) => writePnpmFull(dir, entries, opts),
   },
   yarn: {
     id: 'yarn',
@@ -734,4 +675,5 @@ module.exports = {
   MANAGERS, managerFor, managerById,
   COOLDOWN, UNIT_HOURS, cooldownValue, yarnDuration, parseYarnDuration,
   excludeForm, readBunfig,
+  readAllowBuilds, writeAllowBuilds, readPermissions, inspectPnpmWorkspace,
 };

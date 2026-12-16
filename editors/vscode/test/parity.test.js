@@ -28,7 +28,55 @@ const CASES = [
   ['pnpm', 'block with keys after it', '{}', 'packages:\n  - "packages/*"\nallowBuilds:\n  esbuild: true\nonlyBuiltDependencies: []\n'],
   ['pnpm', 'no workspace file yet', '{}', ''],
   ['pnpm', 'workspace file with no block', '{}', 'packages:\n  - "."\n'],
+  [
+    'pnpm',
+    'permissions block with sibling skills and comments',
+    '{}',
+    'packages:\n  - "apps/*"\npermissions:\n  drizzle-kit:\n    build: true # keep\n    skills: [guide]\n  sharp:\n    build: false # review\n    skills: [build]\n',
+  ],
+  [
+    'pnpm',
+    'permissions inline flow entry with sibling skills',
+    '{}',
+    'permissions:\n  sharp: { build: false, skills: [guide] } # inline\n',
+  ],
+  [
+    'pnpm',
+    'permissions grouped unused + rules layout',
+    '{}',
+    'permissions:\n  unused: warn\n  rules:\n    esbuild:\n      build: true\n',
+  ],
+  [
+    'pnpm',
+    'permissions cleaning shadowed allowBuilds (keeping unrelated)',
+    '{}',
+    'allowBuilds:\n  legacy: true\n  sharp: false\npermissions:\n  esbuild:\n    build: true\n',
+  ],
+  [
+    'pnpm',
+    'permissions dropping now-empty allowBuilds block',
+    '{}',
+    'allowBuilds:\n  sharp: false\npermissions:\n  esbuild:\n    build: true\n',
+  ],
+  [
+    'pnpm',
+    'permissions with CRLF line endings and skills-only target',
+    '{}',
+    'permissions:\r\n  sharp:\r\n    skills:\r\n      - lint\r\n',
+  ],
+  [
+    'pnpm',
+    'empty flow permissions block',
+    '{}',
+    'packages:\n  - "."\npermissions: {}\n',
+  ],
 ];
+
+test('editors/vscode/src/pnpm-yaml.js is byte-identical to src/pnpm-yaml.js', () => {
+  const cliCopy = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'pnpm-yaml.js'));
+  const vscodeCopy = fs.readFileSync(path.join(__dirname, '..', 'src', 'pnpm-yaml.js'));
+  assert.ok(cliCopy.equals(vscodeCopy), 'run `npm run sync:pnpm-yaml` in editors/vscode so both copies stay identical');
+});
 
 for (const [manager, shape, pkgText, yamlText] of CASES) {
   // try/finally rather than t.after: the repo's declared Node floor is 18, and
@@ -68,4 +116,27 @@ test('decisionEdit matches the CLI writer for denials, where the format can spel
   const denied = core.decisionEdit({ manager: 'bun', name: 'sharp', version: '1', allow: false, pkgText: '{"trustedDependencies":["sharp"]}' });
   assert.deepStrictEqual(JSON.parse(denied.text).trustedDependencies, []);
   assert.ok(denied.note.includes('no way to record a denial'));
+});
+
+test('decisionEdit matches the CLI writer for pnpm permissions denials and fresh pnpmPermissions opt-in', () => {
+  const scenarios = [
+    ['deny existing permissions entry', 'permissions:\n  sharp:\n    build: true\n    skills: [guide]\n', false, false],
+    ['deny flow permissions entry', 'permissions:\n  sharp: { build: true, skills: [guide] }\n', false, false],
+    ['fresh pnpmPermissions opt-in', '', true, true],
+  ];
+  for (const [label, yamlText, allow, pnpmPermissions] of scenarios) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nsl-parity-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+      if (yamlText) fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), yamlText);
+      managerById('pnpm').writeDecisions(dir, [{ name: 'sharp', version: '0.33.5', allow }], { pnpmPermissions });
+      const fromCli = fs.readFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'utf8');
+      const fromEditor = core.decisionEdit({
+        manager: 'pnpm', name: 'sharp', version: '0.33.5', allow, pkgText: '{}', yamlText, pnpmPermissions,
+      });
+      assert.strictEqual(fromEditor.text, fromCli, label);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });

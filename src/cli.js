@@ -30,7 +30,7 @@ const { program } = require('commander');
 const { writeReport } = require('./format');
 const { fetchPackage, loadLocalPackage } = require('./registry');
 const { analyzePackage, walkFiles, resolveFile, score, commandEntryFiles, runtimeBootstrapFindings } = require('./analyzer');
-const { loadDeps, resolveLockfile, viaChain, findProjects, lockfileAnchor, projectLabels } = require('./lockfiles');
+const { loadDeps, resolveLockfile, viaChain, findProjects, lockfileAnchor, projectLabels, collectPnpmExtraDeps } = require('./lockfiles');
 const { cacheGet, cacheSet } = require('./cache');
 const { osvMalicious, fetchTrust, trustLabel, resolveProvenance, identityChanges, driftNote } = require('./trust');
 const { buildReport, buildHtml, buildAllowScripts, buildSarif, buildManifest, serializeManifest, diffManifests, packageRisk, buildGapsReport, BADGE } = require('./reporter');
@@ -47,6 +47,11 @@ const { analyzeSources, sourcesJson, renderSources, rootWarnings, checkSourceCon
 const { mergeNpmrc } = require('./npmrc');
 const { SOURCES } = require('./npm-contract');
 const { managerFor, managerById, COOLDOWN } = require('./pm-contract');
+const { isPnpmSelectorPattern, matchesPnpmSelector, resolvePnpmWorkspaceDecision, selectorMatchesAnyDep } = require('./pnpm-selectors');
+const {
+  discoverPackageSkills, readPnpmSkillConfigFromDir, skillPermissionFor,
+  evaluateSkillPermissions, formatSkillSummary,
+} = require('./skills');
 const { loadPolicy, evaluate: evaluatePolicy, trustPolicyConfig } = require('./policy');
 const { runtimeSignals, runtimePayloadFinding, gainedIocs } = require('./runtime');
 const { parseSpec, fetchScripts, computeScriptDiff, computeRuntimeDiff, renderDiff } = require('./diff');
@@ -648,6 +653,120 @@ async function syncNpm(opts, policy) {
   }
 }
 
+function pnpmWorkspaceMeta(mgr, projectDir, opts) {
+  if (mgr.id !== 'pnpm') return { targetKey: mgr.nativeKey, shadowed: [], permEntries: null, migrateAllowBuilds: false };
+  const ws = mgr.inspect(projectDir);
+  const targetKey = mgr.nativeKeyFor(projectDir, opts);
+  const migrateAllowBuilds = Boolean(opts && opts.pnpmPermissions && Object.keys(ws.allowBuilds).length > 0);
+  if (ws.shadowed.length > 0) {
+    process.stderr.write(`warning: allowBuilds entries shadowed by permissions.<pkg>.build: ${ws.shadowed.join(', ')}\n`);
+  }
+  return { targetKey, shadowed: ws.shadowed, permEntries: ws.permissions.entries, migrateAllowBuilds, ws };
+}
+
+function reconcilePnpmEntries(existing, pnpmMeta, results, extraDeps, policy) {
+  const allLockDeps = [...results.map((r) => ({ name: r.name, version: r.version })), ...extraDeps];
+  const next = {};
+  const kept = [], added = [], removed = [], changed = [];
+  const patternKeys = new Set();
+  const bareKeys = new Set();
+
+  for (const key of Object.keys(existing)) {
+    if (isPnpmSelectorPattern(key)) patternKeys.add(key);
+    else bareKeys.add(key);
+  }
+
+  for (const key of patternKeys) {
+    if (selectorMatchesAnyDep(key, allLockDeps, existing[key])) {
+      next[key] = existing[key];
+      kept.push(key);
+    } else {
+      removed.push(key);
+    }
+  }
+
+  const scriptedByName = new Map();
+  for (const r of results) {
+    if (r.rows.length > 0 || r.error || r.malicious) {
+      if (!scriptedByName.has(r.name)) scriptedByName.set(r.name, []);
+      scriptedByName.get(r.name).push(r);
+    }
+  }
+
+  const maliciousKeys = new Set(results.filter((r) => r.malicious).map((r) => `${r.name}@${r.version}`));
+  const nonMalLockDeps = allLockDeps.filter((d) => !maliciousKeys.has(`${d.name}@${d.version}`));
+  const revokedKeys = new Set();
+
+  for (const [name, list] of scriptedByName) {
+    const rep = list.find((r) => r.malicious) || list[0];
+    if (bareKeys.has(name)) {
+      next[name] = rep.malicious ? false : existing[name];
+      if (Boolean(existing[name]) !== Boolean(next[name])) {
+        changed.push({ name, from: Boolean(existing[name]), to: Boolean(next[name]), reason: 'known malicious' });
+      } else {
+        kept.push(name);
+      }
+      continue;
+    }
+
+    const uncovered = [];
+    let anyCovered = false;
+    for (const r of list) {
+      const hit = resolvePnpmWorkspaceDecision(pnpmMeta.ws, { name: r.name, version: r.version });
+      if (hit.decision === null) {
+        uncovered.push(r);
+        continue;
+      }
+      anyCovered = true;
+      if (r.malicious && hit.decision === true && hit.matchedKey) {
+        const coversClean = nonMalLockDeps.some((d) => matchesPnpmSelector(hit.matchedKey, d, { decision: true }));
+        if (!coversClean) {
+          if (!revokedKeys.has(hit.matchedKey)) {
+            revokedKeys.add(hit.matchedKey);
+            next[hit.matchedKey] = false;
+            const idx = kept.indexOf(hit.matchedKey);
+            if (idx !== -1) kept.splice(idx, 1);
+            changed.push({ name: hit.matchedKey, from: true, to: false, reason: 'known malicious' });
+          }
+        } else {
+          const pin = `${r.name}@${r.version}`;
+          if (!(pin in next)) {
+            next[pin] = false;
+            added.push({ name: pin, value: false, risk: packageRisk(r), malicious: true });
+          }
+        }
+      }
+    }
+
+    if (uncovered.length > 0) {
+      if (!anyCovered) {
+        const uncovRep = uncovered.find((r) => r.malicious) || uncovered[0];
+        next[name] = isAutoApproved(uncovRep, policy);
+        added.push({ name, value: next[name], risk: packageRisk(uncovRep), malicious: uncovRep.malicious });
+      } else {
+        for (const r of uncovered) {
+          const pin = `${r.name}@${r.version}`;
+          if (pin in next) continue;
+          next[pin] = isAutoApproved(r, policy);
+          added.push({ name: pin, value: next[pin], risk: packageRisk(r), malicious: r.malicious });
+        }
+      }
+    }
+  }
+
+  for (const name of bareKeys) {
+    if (scriptedByName.has(name)) continue;
+    if (existing[name] === false && selectorMatchesAnyDep(name, extraDeps, false)) {
+      next[name] = false;
+      kept.push(name);
+    } else {
+      removed.push(name);
+    }
+  }
+
+  return { next, kept, added, removed, changed };
+}
+
 // pnpm/yarn/bun key their allowlist by package NAME (no version), so an
 // upgrade never invalidates an entry, reconcile is simpler: keep decisions
 // for still-scripted packages, drop entries whose package is gone or no longer
@@ -655,57 +774,73 @@ async function syncNpm(opts, policy) {
 // replaces the whole allowlist so removals actually take effect.
 async function syncNameKeyed(opts, mgr, policy) {
   const projectDir = dirOf(opts.path);
-  if (mgr.id === 'pnpm') {
-    const file = path.join(projectDir, mgr.allowlistFile);
-    // A higher-priority build decision cannot be repaired through allowBuilds.
-    if (fs.existsSync(file) && /^(?:permissions|'permissions'|"permissions")[ \t]*:/m.test(fs.readFileSync(file, 'utf8'))) {
-      throw new Error(`${file}: permissions.build outranks allowBuilds and is unsupported by sync. Review permissions manually; nothing was written`);
-    }
-  }
   const existing = mgr.readExisting(projectDir); // {name:bool} (pnpm/yarn) or [names] (bun)
+  const pnpmMeta = pnpmWorkspaceMeta(mgr, projectDir, opts);
+  const reportKey = pnpmMeta.targetKey;
   const existingNames = Array.isArray(existing) ? new Set(existing) : new Set(Object.keys(existing));
   const decisionOf = (name) => (Array.isArray(existing) ? true : existing[name]);
   const results = await runAudit(opts.path, {
     log: (m) => process.stderr.write(`${m}\n`), cache: opts.cache, trust: opts.trust, offline: opts.offline, deep: opts.deep,
     trustAll: policyNeedsTrust(policy) && opts.trust,
   });
-  const scripted = new Map();
-  // Audit completion order must not let a clean pnpm version hide a malicious one.
-  for (const r of results) {
-    if ((r.rows.length > 0 || r.error || r.malicious)
-      && (!scripted.has(r.name) || (mgr.id === 'pnpm' && r.malicious))) scripted.set(r.name, r);
-  }
 
-  const next = {};
-  const kept = [], added = [], removed = [], changed = [];
-  for (const [name, r] of scripted) {
-    if (existingNames.has(name)) {
-      next[name] = r.malicious ? false : decisionOf(name);
-      if (mgr.id === 'pnpm' && Boolean(existing[name]) !== Boolean(next[name])) {
-        changed.push({ name, from: Boolean(existing[name]), to: Boolean(next[name]), reason: 'known malicious' });
-      } else kept.push(name);
+  let next = {};
+  let kept = [], added = [], removed = [], changed = [];
+  if (mgr.id === 'pnpm') {
+    let extraDeps = [];
+    try {
+      const info = resolveLockfile(opts.path);
+      if (info.type === 'pnpm') extraDeps = collectPnpmExtraDeps(fs.readFileSync(info.path, 'utf8'));
+    } catch { /* no lockfile or unreadable */ }
+    ({ next, kept, added, removed, changed } = reconcilePnpmEntries(existing, pnpmMeta, results, extraDeps, policy));
+  } else {
+    const scripted = new Map();
+    for (const r of results) {
+      if ((r.rows.length > 0 || r.error || r.malicious) && !scripted.has(r.name)) scripted.set(r.name, r);
     }
-    else { next[name] = isAutoApproved(r, policy); added.push({ name, value: next[name], risk: packageRisk(r), malicious: r.malicious }); }
+    for (const [name, r] of scripted) {
+      if (existingNames.has(name)) {
+        next[name] = r.malicious ? false : decisionOf(name);
+        kept.push(name);
+      } else {
+        next[name] = isAutoApproved(r, policy);
+        added.push({ name, value: next[name], risk: packageRisk(r), malicious: r.malicious });
+      }
+    }
+    for (const name of existingNames) if (!scripted.has(name)) removed.push(name);
   }
-  for (const name of existingNames) if (!scripted.has(name)) removed.push(name);
 
-  const lines = [`# ${mgr.nativeKey} sync (${mgr.label})`, ''];
+  const lines = [`# ${reportKey} sync (${mgr.label})`, ''];
   lines.push(`${kept.length} current, ${added.length} new, ${removed.length} removed${mgr.id === 'pnpm' ? `, ${changed.length} changed` : ''}.`, '');
-  if (removed.length > 0) lines.push('Removed (no longer in the lockfile or no longer scripted):', ...removed.map((e) => `- \`${e}\``), '');
+  if (removed.length > 0) {
+    lines.push('Removed (no longer in the lockfile or no longer scripted):',
+      ...removed.map((e) => {
+        const pe = pnpmMeta.permEntries && pnpmMeta.permEntries.get(e);
+        return pe && pe.hasOtherKeys ? `- \`${e}\` (removed \`build\`; kept other permissions)` : `- \`${e}\``;
+      }), '');
+  }
   for (const a of added) lines.push(`- new: \`${a.name}\` ${a.malicious ? '⛔ MALICIOUS' : a.risk} → ${a.value}`);
   if (added.length > 0) lines.push('');
   for (const c of changed) lines.push(`- changed: \`${c.name}\` ${c.from} -> ${c.to} (${c.reason})`);
   if (changed.length > 0) lines.push('');
-  lines.push('```json', JSON.stringify({ [mgr.nativeKey]: mgr.renderDecisions(Object.entries(next).map(([name, allow]) => ({ name, allow }))) }, null, 2), '```');
+  if (pnpmMeta.shadowed.length > 0) {
+    lines.push(`Shadowed \`allowBuilds\` entries (overridden by \`permissions.<pkg>.build\`): ${pnpmMeta.shadowed.map((n) => `\`${n}\``).join(', ')}`, '');
+  }
+  const rendered = mgr.renderDecisions(Object.entries(next).map(([name, allow]) => ({ name, allow })), { permissions: reportKey === 'permissions' });
+  lines.push('```json', JSON.stringify({ [reportKey]: rendered }, null, 2), '```');
   writeReport(lines.join('\n'));
 
   const drift = added.length + removed.length + changed.length;
-  if (opts.write && drift > 0) {
-    const { file } = mgr.writeFull(projectDir, next);
-    process.stderr.write(`updated ${file}\n`);
+  const needsPnpmCleanup = mgr.id === 'pnpm' && (pnpmMeta.shadowed.length > 0 || pnpmMeta.migrateAllowBuilds);
+  if (opts.write && (drift > 0 || needsPnpmCleanup)) {
+    const res = mgr.writeFull(projectDir, next, { pnpmPermissions: opts.pnpmPermissions });
+    if (res.changed !== false) process.stderr.write(`updated ${res.file}\n`);
+    if (res.cleanedAllowBuilds && res.cleanedAllowBuilds.length > 0) {
+      process.stderr.write(`cleaned overlapping/stale allowBuilds entries: ${res.cleanedAllowBuilds.join(', ')}\n`);
+    }
   }
   if (opts.check && drift > 0) {
-    process.stderr.write(`FAIL: ${mgr.nativeKey} is out of sync (${drift} change(s) needed)\n`);
+    process.stderr.write(`FAIL: ${reportKey} is out of sync (${drift} change(s) needed)\n`);
     process.exitCode = 1;
   }
 }
@@ -826,9 +961,9 @@ async function scriptContent(r, ctx, lockDep) {
         out.push(entry);
       }
     }
-    return out;
+    return { content: out, skills: discoverPackageSkills(pkg.files) };
   } catch (err) {
-    return [{ error: String(err.message || err) }];
+    return { content: [{ error: String(err.message || err) }], skills: [] };
   }
 }
 
@@ -859,6 +994,7 @@ async function reviewAction(opts) {
 
   let source, pending;
   let viaNpm = null;
+  let reportKey = mgr.nativeKey;
   // The dry-run pending list is an npm-v12 mechanism; other managers use the
   // lockfile + their own allowlist for coverage.
   if (!opts.offline && mgr.id === 'npm') {
@@ -877,45 +1013,69 @@ async function reviewAction(opts) {
     log(`npm reports ${viaNpm.pending.length} package(s) with unreviewed install scripts`);
     pending = await auditSubset(viaNpm.pending, lock, ctx, opts.trust);
   } else if (lockInfo) {
+    const existing = mgr.readExisting(projectDir);
+    const pnpmMeta = pnpmWorkspaceMeta(mgr, projectDir, opts);
+    reportKey = pnpmMeta.targetKey;
     source = viaNpm && viaNpm.unrecognized
-      ? `lockfile + ${mgr.nativeKey} (local npm output shape unrecognized, see doctor)`
+      ? `lockfile + ${reportKey} (local npm output shape unrecognized, see doctor)`
       : mgr.id === 'npm'
         ? 'lockfile + allowScripts (local npm does not report unreviewed scripts, npm >= 12 does)'
-        : `lockfile + ${mgr.nativeKey} (${mgr.label})`;
+        : `lockfile + ${reportKey} (${mgr.label})`;
     if (mgr.id === 'npm' && !opts.offline && !(viaNpm && viaNpm.unrecognized)) log('local npm did not report unreviewed scripts, computing from the lockfile instead');
-    const existing = mgr.readExisting(projectDir);
     const results = await runAudit(opts.path, {
       log, cache: opts.cache, trust: opts.trust, offline: opts.offline, deep: opts.deep,
       trustAll: policyNeedsTrust(policy) && opts.trust,
     });
-    pending = results.filter((r) => (r.rows.length > 0 || r.error || r.malicious) && !mgr.covers(existing, r.name, r.version));
+    const coverage = mgr.id === 'pnpm' ? pnpmMeta.ws : existing;
+    pending = results.filter((r) => (r.rows.length > 0 || r.error || r.malicious) && !mgr.covers(coverage, r.name, r.version));
   } else {
     throw new Error(`no lockfile found under ${projectDir} and the local npm does not report unreviewed scripts (npm >= 12 does). Create one with \`npm install --package-lock-only\` or upgrade npm`);
   }
 
   const contents = new Map();
+  const skillsByPkg = new Map();
+  const skillPermByPkg = new Map();
+  const pnpmSkillConfig = mgr.id === 'pnpm' ? readPnpmSkillConfigFromDir(projectDir) : null;
   for (const r of pending) {
     if (r.error) continue;
-    contents.set(`${r.name}@${r.version}`, await scriptContent(r, ctx, lock.lockDeps.get(`${r.name}@${r.version}`)));
+    const key = `${r.name}@${r.version}`;
+    const details = await scriptContent(r, ctx, lock.lockDeps.get(key));
+    contents.set(key, details.content);
+    if (details.skills.length > 0) {
+      skillsByPkg.set(key, details.skills);
+      if (pnpmSkillConfig) {
+        const perm = skillPermissionFor(pnpmSkillConfig, r.name, r.version);
+        skillPermByPkg.set(key, evaluateSkillPermissions(details.skills, perm, { disabled: pnpmSkillConfig.disabled }));
+      }
+    }
   }
   const decisions = pending.map((r) => ({
     name: r.name, version: r.version, allow: isAutoApproved(r, policy),
   }));
-  const nativeBlock = mgr.renderDecisions(decisions);
+  const nativeBlock = mgr.renderDecisions(decisions, { permissions: reportKey === 'permissions' });
 
   if (opts.json) {
     process.stdout.write(`${JSON.stringify({
       source,
       manager: mgr.id,
-      pending: pending.map((r) => ({ ...r, risk: packageRisk(r), content: contents.get(`${r.name}@${r.version}`) || [] })),
-      [mgr.nativeKey]: nativeBlock,
+      pending: pending.map((r) => {
+        const key = `${r.name}@${r.version}`;
+        const entry = { ...r, risk: packageRisk(r), content: contents.get(key) || [] };
+        const pkgSkills = skillsByPkg.get(key);
+        if (pkgSkills && pkgSkills.length > 0) {
+          entry.skills = pkgSkills;
+          if (skillPermByPkg.has(key)) entry.skillsPermission = skillPermByPkg.get(key);
+        }
+        return entry;
+      }),
+      [reportKey]: nativeBlock,
     }, null, 2)}\n`);
   } else {
     const lines = ['npm-script-lens review: pending install-script approvals', `source: ${source}`, ''];
     if (pending.length === 0) {
-      lines.push(`🟢 nothing pending. Every package with install scripts is covered by ${mgr.nativeKey}.`);
+      lines.push(`🟢 nothing pending. Every package with install scripts is covered by ${reportKey}.`);
     } else {
-      lines.push(`${pending.length} package(s) need a ${mgr.nativeKey} decision (${mgr.label}):`);
+      lines.push(`${pending.length} package(s) need a ${reportKey} decision (${mgr.label}):`);
       for (const r of pending) {
         const key = `${r.name}@${r.version}`;
         lines.push('', `── ${key}  [${r.malicious ? `⛔ KNOWN MALICIOUS: ${r.advisories.join(', ')}` : BADGE[packageRisk(r)]}]`);
@@ -944,9 +1104,13 @@ async function reviewAction(opts) {
           c.lines.forEach((l, idx) => lines.push(`   │ ${String(idx + 1).padStart(3)}  ${l}`));
           lines.push('   └─');
         }
+        const pkgSkills = skillsByPkg.get(key);
+        if (pkgSkills && pkgSkills.length > 0) {
+          lines.push(formatSkillSummary(pkgSkills, skillPermByPkg.get(key) || null));
+        }
       }
-      lines.push('', `Suggested ${mgr.nativeKey} for the pending packages (SAFE/LOW default to true; review HIGH/MEDIUM before flipping):`,
-        '', JSON.stringify({ [mgr.nativeKey]: nativeBlock }, null, 2));
+      lines.push('', `Suggested ${reportKey} for the pending packages (SAFE/LOW default to true; review HIGH/MEDIUM before flipping):`,
+        '', JSON.stringify({ [reportKey]: nativeBlock }, null, 2));
       if (mgr.note) lines.push('', `note: ${mgr.note}`);
       if (!opts.outputAllowscripts) lines.push('', `Run again with --output-allowscripts to write these into ${mgr.allowlistFile}.`);
     }
@@ -954,8 +1118,8 @@ async function reviewAction(opts) {
   }
 
   if (opts.outputAllowscripts && pending.length > 0) {
-    const { file, note } = mgr.writeDecisions(dirOf(opts.path), decisions);
-    process.stderr.write(`wrote ${decisions.length} ${mgr.nativeKey} entr${decisions.length === 1 ? 'y' : 'ies'} to ${file}\n`);
+    const { file, note } = mgr.writeDecisions(dirOf(opts.path), decisions, { pnpmPermissions: opts.pnpmPermissions });
+    process.stderr.write(`wrote ${decisions.length} ${reportKey} entr${decisions.length === 1 ? 'y' : 'ies'} to ${file}\n`);
     if (note) process.stderr.write(`note: ${note}\n`);
   }
 }
@@ -1076,8 +1240,19 @@ async function ciCheckAction(opts) {
 
 async function allowAction(opts) {
   if (opts.ciCheck) return ciCheckAction(opts);
-  const { policy, source } = loadPolicy(dirOf(opts.path), opts.policy);
+  const projectDir = dirOf(opts.path);
+  const { policy, source } = loadPolicy(projectDir, opts.policy);
   if (source) process.stderr.write(`using policy: ${source}\n`);
+
+  // Pick the target package manager early so malformed pnpm-workspace.yaml
+  // fails before hitting the registry.
+  let mgr;
+  if (opts.manager) mgr = managerById(opts.manager);
+  else { try { mgr = managerFor(resolveLockfile(opts.path).type); } catch { mgr = managerById('npm'); } }
+  const existing = mgr.id === 'pnpm' ? mgr.readExisting(projectDir) : null;
+  const pnpmMeta = pnpmWorkspaceMeta(mgr, projectDir, opts);
+  const reportKey = pnpmMeta.targetKey;
+
   let results;
   if (opts.input) {
     let parsed;
@@ -1094,18 +1269,17 @@ async function allowAction(opts) {
       trustAll: policyNeedsTrust(policy) && opts.trust,
     });
   }
-  // Pick the target package manager: explicit --manager wins, else auto-detect
-  // from the lockfile, else default to npm (e.g. --input with no lockfile).
-  let mgr;
-  if (opts.manager) mgr = managerById(opts.manager);
-  else { try { mgr = managerFor(resolveLockfile(opts.path).type); } catch { mgr = managerById('npm'); } }
 
-  const { approved, review } = classifyDecisions(results, policy);
+  const candidateResults = mgr.id === 'pnpm'
+    ? results.filter((r) => !mgr.covers(pnpmMeta.ws, r.name, r.version))
+    : results;
+  const { approved, review } = classifyDecisions(candidateResults, policy);
   const _review = review.map((d) => `${d.name}@${d.version}`).sort();
+  const rendered = mgr.renderValue(approved, { permissions: reportKey === 'permissions' });
   // stdout is the manager's NATIVE allowlist block, directly pasteable into its
-  // config file, allowScripts (npm) / allowBuilds (pnpm) / dependenciesMeta
-  // (yarn) / trustedDependencies (bun), plus the _review list.
-  process.stdout.write(`${JSON.stringify({ [mgr.nativeKey]: mgr.renderValue(approved), _review }, null, 2)}\n`);
+  // config file, allowScripts (npm) / allowBuilds or permissions (pnpm) /
+  // dependenciesMeta (yarn) / trustedDependencies (bun), plus the _review list.
+  process.stdout.write(`${JSON.stringify({ [reportKey]: rendered, _review }, null, 2)}\n`);
   process.stderr.write(`${approved.length} package${approved.length === 1 ? '' : 's'} auto-approved, ${_review.length} need manual review. `
     + `(${mgr.label}, allowlist in ${mgr.allowlistFile})\n`);
   if (mgr.note) process.stderr.write(`note: ${mgr.note}\n`);
@@ -1115,7 +1289,7 @@ async function allowAction(opts) {
   // writing them would decide for the user; absent keeps them pending so the
   // manager (and a human) still has to act on them.
   if (opts.write && approved.length > 0) {
-    const { file, note } = mgr.write(dirOf(opts.path), approved);
+    const { file, note } = mgr.write(projectDir, approved, { pnpmPermissions: opts.pnpmPermissions });
     process.stderr.write(`wrote ${approved.length} auto-approved entr${approved.length === 1 ? 'y' : 'ies'} to ${file}`
       + `${_review.length ? `; ${_review.length} still need manual review (left out)` : ''}\n`);
     if (note) process.stderr.write(`note: ${note}\n`);
@@ -1623,9 +1797,10 @@ if (require.main === module) {
     .option('--policy <file>', 'governance policy file holding trustPolicy / trustPolicyExclude / trustPolicyIgnoreAfter / runtimeBootstrapPolicy (default: script-lens.policy.json if present)')
     .action(auditAction);
   common(program.command('sync'))
-    .description('reconcile your package manager\'s native allowlist (npm allowScripts / pnpm allowBuilds / yarn dependenciesMeta / bun trustedDependencies) with the lockfile')
+    .description('reconcile your package manager\'s native allowlist (npm allowScripts / pnpm allowBuilds & permissions / yarn dependenciesMeta / bun trustedDependencies) with the lockfile')
     .option('--manager <pm>', 'target package manager: npm | pnpm | yarn | bun (default: auto-detect from the lockfile)')
     .option('--policy <file>', 'governance policy file (default: script-lens.policy.json if present)')
+    .option('--pnpm-permissions', 'for pnpm, write build decisions under permissions.<pkg>.build even if pnpm-workspace.yaml has no permissions block yet')
     .option('--write', 'update the allowlist file in place')
     .option('--check', 'exit 1 when the allowlist is out of sync (for CI)')
     .action(syncAction);
@@ -1637,13 +1812,15 @@ if (require.main === module) {
     .option('--json', 'emit JSON instead of terminal output')
     .option('--manager <pm>', 'target package manager: npm | pnpm | yarn | bun (default: auto-detect from the lockfile)')
     .option('--policy <file>', 'governance policy file (default: script-lens.policy.json if present)')
+    .option('--pnpm-permissions', 'for pnpm, output and write build decisions under permissions.<pkg>.build even if pnpm-workspace.yaml has no permissions block yet')
     .option('--output-allowscripts', 'write the decisions into the manager\'s allowlist file (package.json / pnpm-workspace.yaml)')
     .action(reviewAction);
   common(program.command('allow'))
-    .description('split scripted packages into an auto-approved allowlist (SAFE/LOW) and a _review list (MEDIUM/HIGH/malicious), in your package manager\'s native format (npm allowScripts · pnpm allowBuilds · yarn dependenciesMeta · bun trustedDependencies); --ci-check fails CI when npm v12 would silently skip install scripts')
+    .description('split scripted packages into an auto-approved allowlist (SAFE/LOW) and a _review list (MEDIUM/HIGH/malicious), in your package manager\'s native format (npm allowScripts · pnpm allowBuilds or permissions · yarn dependenciesMeta · bun trustedDependencies); --ci-check fails CI when npm v12 would silently skip install scripts')
     .option('--input <json-file>', 'classify a saved `audit --json` result instead of running a fresh scan')
     .option('--manager <pm>', 'target package manager: npm | pnpm | yarn | bun (default: auto-detect from the lockfile)')
     .option('--policy <file>', 'governance policy file (default: script-lens.policy.json if present)')
+    .option('--pnpm-permissions', 'for pnpm, output and write build decisions under permissions.<pkg>.build even if pnpm-workspace.yaml has no permissions block yet')
     .option('--write', 'merge the auto-approved (SAFE/LOW) entries into the manager\'s allowlist file; _review packages are left out for a manual decision')
     .option('--ci-check', 'exit 1 if a workflow runs npm install, package.json has no allowScripts, and the local npm is v12+ (runs no scan)')
     .action(allowAction);

@@ -131,3 +131,67 @@ test('doctor --no-live skips the live probe but still self-tests', async () => {
   assert.ok(out.stdout.includes('live dry-run probe: skipped (--no-live)'), out.stdout);
   assert.ok(out.stdout.includes('parser self-test'));
 });
+
+test('doctor reports permissions as the pnpm allow target when pnpm-workspace.yaml uses permissions', async () => {
+  const dir = mkProj('dpnpm');
+  fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\npackages: {}\n");
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'permissions:\n  esbuild:\n    build: true\n');
+  const out = await runCli(['doctor', '--path', dir, '--no-live', '--json'], { NPM_SCRIPT_LENS_NPM: `node ${npm12}` });
+  assert.strictEqual(out.status, 0, out.stderr);
+  const r = JSON.parse(out.stdout);
+  const pm = r.checks.find((c) => c.name === 'package manager');
+  assert.ok(pm && pm.detail.includes('targets permissions in pnpm-workspace.yaml'), JSON.stringify(pm));
+  assert.ok(!r.checks.some((c) => c.name === 'pnpm permissions'), 'clean permissions should not emit noisy warnings');
+});
+
+test('doctor warns on shadowed allowBuilds entries in pnpm-workspace.yaml and suggests sync --write', async () => {
+  const dir = mkProj('dpnpm-shadow');
+  fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\npackages: {}\n");
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), [
+    'allowBuilds:',
+    '  esbuild: true',
+    '  sharp: false',
+    '  skills-only-pkg: true',
+    'permissions:',
+    '  esbuild:',
+    '    build: false',
+    '  sharp:',
+    '    build: true',
+    '  skills-only-pkg:',
+    '    skills: [guide]',
+  ].join('\n') + '\n');
+  const out = await runCli(['doctor', '--path', dir, '--no-live', '--json'], { NPM_SCRIPT_LENS_NPM: `node ${npm12}` });
+  assert.strictEqual(out.status, 0, out.stderr);
+  const r = JSON.parse(out.stdout);
+  assert.strictEqual(r.ok, true);
+  const check = r.checks.find((c) => c.name === 'pnpm permissions');
+  assert.ok(check, 'expected pnpm permissions check');
+  assert.strictEqual(check.status, 'warn');
+  assert.ok(check.detail.includes('esbuild, sharp'), check.detail);
+  assert.ok(!check.detail.includes('skills-only-pkg'), 'skills-only entry must not shadow allowBuilds');
+  assert.ok(check.detail.includes('npx npm-script-lens sync --write'), check.detail);
+  assert.ok(!check.detail.includes('\u2014'), 'must not contain em dashes');
+});
+
+test('doctor reports pnpm-workspace.yaml parse errors as a warn check without crashing', async () => {
+  const dir = mkProj('dpnpm-bad');
+  fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\npackages: {}\n");
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'permissions:\n\tesbuild:\n\t\tbuild: true\n');
+  const out = await runCli(['doctor', '--path', dir, '--no-live', '--json'], { NPM_SCRIPT_LENS_NPM: `node ${npm12}` });
+  assert.strictEqual(out.status, 0, out.stderr);
+  const r = JSON.parse(out.stdout);
+  assert.strictEqual(r.ok, true);
+  const check = r.checks.find((c) => c.name === 'pnpm permissions');
+  assert.ok(check, 'expected pnpm permissions parse warning');
+  assert.strictEqual(check.status, 'warn');
+  assert.ok(check.detail.includes('could not parse pnpm-workspace.yaml'), check.detail);
+});
+
+test('doctor stays silent about pnpm permissions in non-pnpm projects', async () => {
+  const dir = mkProj('dnpm-only');
+  fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ name: 'p', version: '1.0.0', lockfileVersion: 3, packages: {} }));
+  const out = await runCli(['doctor', '--path', dir, '--no-live', '--json'], { NPM_SCRIPT_LENS_NPM: `node ${npm12}` });
+  assert.strictEqual(out.status, 0, out.stderr);
+  const r = JSON.parse(out.stdout);
+  assert.ok(!r.checks.some((c) => c.name === 'pnpm permissions'));
+});

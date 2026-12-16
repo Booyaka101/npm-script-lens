@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { managerFor, managerById, MANAGERS } = require('../src/pm-contract');
+const { managerFor, managerById, MANAGERS, readAllowBuilds, readPermissions, inspectPnpmWorkspace } = require('../src/pm-contract');
 
 const mkdir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lens-pm-'));
 const read = (dir, f) => fs.readFileSync(path.join(dir, f), 'utf8');
@@ -86,4 +86,229 @@ test('pnpm.write merges into an existing block, preserves surroundings, quotes s
   // keys sorted: @scope/x, a, z-existing
   assert.ok(y.indexOf('"@scope/x"') < y.indexOf('  a: true'));
   assert.ok(y.indexOf('  a: true') < y.indexOf('z-existing'));
+});
+
+
+test('readPermissions parses nested entries, quoted keys, comments, flow/multiline skills, and ignores skills-only', () => {
+  const dir = mkdir();
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), [
+    '# header',
+    'packages:',
+    '  - "apps/*"',
+    'permissions: # pnpm 12.11+',
+    '  drizzle-kit:',
+    '    build: true # needed for sqlite',
+    '    skills: [guide, migrate]',
+    "  '@scope/pkg':",
+    '    build: false',
+    '    skills:',
+    '      - lint',
+    '      - fix',
+    '  "pkg@1.2.3":',
+    '    build: true',
+    '    skills: [',
+    '      setup,',
+    '      deploy',
+    '    ]',
+    "  'foo@git+https://github.com/org/foo.git#abc123':",
+    '    build: true',
+    '  crate:cargo-nextest:',
+    '    build: false',
+    '  skills-only-zero-indent:',
+    '    skills:',
+    '    - alpha',
+    '    - beta',
+    '  flow-entry: { build: true, skills: [one] } # keep inline',
+    '',
+    'minimumReleaseAge: 1440',
+  ].join('\r\n') + '\r\n');
+
+  const perm = readPermissions(dir);
+  assert.strictEqual(perm.hasPermissions, true);
+  assert.deepStrictEqual(perm.buildEntries, {
+    'drizzle-kit': true,
+    '@scope/pkg': false,
+    'pkg@1.2.3': true,
+    'foo@git+https://github.com/org/foo.git#abc123': true,
+    'crate:cargo-nextest': false,
+    'flow-entry': true,
+  });
+  assert.ok(perm.entries.has('skills-only-zero-indent'), 'skills-only entry retained in map');
+  assert.ok(!('skills-only-zero-indent' in perm.buildEntries), 'skills-only entry has no build decision');
+});
+
+test('MANAGERS.pnpm.readExisting applies permissions.build precedence over allowBuilds', () => {
+  const dir = mkdir();
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), [
+    'allowBuilds:',
+    "  '@scope/a': true # inline comment",
+    '  b: false',
+    '  c: true',
+    '  only-ab: true',
+    'permissions:',
+    '  "@scope/a":',
+    '    build: false',
+    '  b:',
+    '    build: true',
+    '  c:',
+    '    skills: [guide]',
+    '  d:',
+    '    skills: false',
+  ].join('\n') + '\n');
+
+  const ws = inspectPnpmWorkspace(dir);
+  assert.deepStrictEqual(ws.shadowed, ['@scope/a', 'b']);
+  assert.deepStrictEqual(MANAGERS.pnpm.readExisting(dir), {
+    '@scope/a': false,
+    b: true,
+    c: true,
+    'only-ab': true,
+  });
+});
+
+test('pnpm.writeDecisions updates permissions.<pkg>.build, preserves skills/comments/CRLF, and cleans shadowed allowBuilds', () => {
+  const dir = mkdir();
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), [
+    '# top',
+    'allowBuilds:',
+    '  esbuild: true',
+    '  legacy: true',
+    'permissions:',
+    '  drizzle-kit:',
+    '    build: true # team note',
+    '    skills: [guide, migrate]',
+    '  esbuild:',
+    '    build: true',
+    '  skills-only:',
+    '    skills: false',
+  ].join('\r\n') + '\r\n');
+
+  const res = MANAGERS.pnpm.writeDecisions(dir, [
+    { name: 'drizzle-kit', allow: false },
+    { name: 'skills-only', allow: true },
+    { name: '@scope/new', allow: true },
+  ]);
+  assert.strictEqual(res.targetKey, 'permissions');
+  assert.deepStrictEqual(res.cleanedAllowBuilds, ['esbuild']);
+  const after = read(dir, 'pnpm-workspace.yaml');
+  assert.ok(after.includes('\r\n'), 'CRLF preserved');
+  assert.ok(after.includes('    build: false # team note\r\n    skills: [guide, migrate]'), after);
+  assert.ok(after.includes('  skills-only:\r\n    build: true\r\n    skills: false'), after);
+  assert.ok(after.includes('  "@scope/new":\r\n    build: true'), after);
+  assert.ok(!after.includes('esbuild: true\r\n  legacy'), 'shadowed esbuild cleaned from allowBuilds');
+  assert.ok(after.includes('allowBuilds:\r\n  legacy: true'), 'non-overlapping allowBuilds entry kept');
+});
+
+test('pnpm.writeFull handles worked example: keeps drizzle-kit, strips build from removed-dep keeping skills, drops pure-build, adds new', () => {
+  const dir = mkdir();
+  const initial = [
+    '# workspace',
+    'packages:',
+    '  - "apps/*"',
+    'permissions:',
+    '  drizzle-kit:',
+    '    build: true',
+    '    skills: [guide]',
+    '  removed-dep:',
+    '    build: true',
+    '    skills: false',
+    '  pure-build:',
+    '    build: true',
+  ].join('\n') + '\n';
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), initial);
+
+  const res = MANAGERS.pnpm.writeFull(dir, { 'drizzle-kit': true, 'new-safe': true });
+  assert.deepStrictEqual(res.prunedWithSkills, ['removed-dep']);
+  const expected = [
+    '# workspace',
+    'packages:',
+    '  - "apps/*"',
+    'permissions:',
+    '  drizzle-kit:',
+    '    build: true',
+    '    skills: [guide]',
+    '  new-safe:',
+    '    build: true',
+    '  removed-dep:',
+    '    skills: false',
+  ].join('\n') + '\n';
+  assert.strictEqual(read(dir, 'pnpm-workspace.yaml'), expected);
+});
+
+test('pnpm.writeFull handles inline flow package entries and grouped permissions.rules/unused', () => {
+  const dir1 = mkdir();
+  fs.writeFileSync(path.join(dir1, 'pnpm-workspace.yaml'), [
+    'permissions:',
+    '  drizzle-kit: { build: true, skills: [guide] }',
+    '  removed-dep: { build: true, skills: false }',
+    '  pure-build: { build: true }',
+  ].join('\n') + '\n');
+  MANAGERS.pnpm.writeFull(dir1, { 'drizzle-kit': true, 'new-safe': true });
+  assert.strictEqual(read(dir1, 'pnpm-workspace.yaml'), [
+    'permissions:',
+    '  drizzle-kit: { build: true, skills: [guide] }',
+    '  new-safe:',
+    '    build: true',
+    '  removed-dep: { skills: false }',
+  ].join('\n') + '\n');
+
+  const dir2 = mkdir();
+  fs.writeFileSync(path.join(dir2, 'pnpm-workspace.yaml'), [
+    'permissions:',
+    '  unused: ignore',
+    '  rules:',
+    '    drizzle-kit:',
+    '      build: true',
+    '      skills: [guide]',
+    '    removed-dep:',
+    '      build: true',
+    '      skills: false',
+  ].join('\n') + '\n');
+  MANAGERS.pnpm.writeFull(dir2, { 'drizzle-kit': true, 'new-safe': true });
+  assert.strictEqual(read(dir2, 'pnpm-workspace.yaml'), [
+    'permissions:',
+    '  unused: ignore',
+    '  rules:',
+    '    drizzle-kit:',
+    '      build: true',
+    '      skills: [guide]',
+    '    new-safe:',
+    '      build: true',
+    '    removed-dep:',
+    '      skills: false',
+  ].join('\n') + '\n');
+});
+
+test('readPermissions rejects malformed, flow, anchor, duplicate, and non-boolean build forms conservatively', () => {
+  const bad = [
+    ['top-level flow', 'permissions: { esbuild: { build: true } }\n'],
+    ['top-level anchor', 'permissions: &p\n  esbuild:\n    build: true\n'],
+    ['top-level alias', 'permissions: *p\n'],
+    ['top-level scalar', 'permissions: true\n'],
+    ['duplicate top-level permissions', 'permissions:\n  a:\n    build: true\npermissions:\n  b:\n    build: false\n'],
+    ['tab indentation', 'permissions:\n\ta:\n\t\tbuild: true\n'],
+    ['multiline flow package', 'permissions:\n  a: {\n    build: true\n  }\n'],
+    ['anchor inside package', 'permissions:\n  a:\n    build: &b true\n'],
+    ['merge key inside package', 'permissions:\n  a:\n    <<: *base\n'],
+    ['duplicate package key', 'permissions:\n  esbuild:\n    build: true\n  "esbuild":\n    build: false\n'],
+    ['duplicate build key', 'permissions:\n  esbuild:\n    build: true\n    build: false\n'],
+    ['non-boolean build value', 'permissions:\n  esbuild:\n    build: "yes"\n'],
+    ['nested lines under build', 'permissions:\n  esbuild:\n    build: true\n      extra: 1\n'],
+    ['scalar package value', 'permissions:\n  esbuild: true\n'],
+  ];
+  for (const [label, content] of bad) {
+    const dir = mkdir();
+    const file = path.join(dir, 'pnpm-workspace.yaml');
+    fs.writeFileSync(file, content);
+    assert.throws(() => readPermissions(dir), Error, `${label} must throw`);
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), content, `${label} must leave file untouched`);
+  }
+});
+
+test('pnpm.writeFull pruning the sole build-only entry keeps empty permissions block cleanly', () => {
+  const dir = mkdir();
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), '# keep\npermissions:\n  pure-build:\n    build: true\n');
+  MANAGERS.pnpm.writeFull(dir, {});
+  assert.strictEqual(read(dir, 'pnpm-workspace.yaml'), '# keep\npermissions:\n');
+  assert.strictEqual(readPermissions(dir).hasPermissions, true);
 });

@@ -87,6 +87,51 @@ test('decisionEdit: pnpm splices allowBuilds and leaves the rest of the yaml alo
   assert.strictEqual(appended, 'packages:\n  - "."\nallowBuilds:\n  sharp: true\n');
 });
 
+test('decisionEdit: pnpm updates permissions.<pkg>.build, preserves skills/flow/grouped/CRLF, and cleans shadowed allowBuilds', () => {
+  const blockYaml = [
+    '# workspace',
+    'allowBuilds:',
+    '  sharp: false',
+    '  legacy: true',
+    'permissions:',
+    '  sharp:',
+    '    build: false # review note',
+    '    skills: [guide, migrate]',
+    '  esbuild: { build: true, skills: [cli] }',
+  ].join('\r\n') + '\r\n';
+  const updated = decisionEdit({ manager: 'pnpm', name: 'sharp', version: '0.33.5', allow: true, yamlText: blockYaml }).text;
+  assert.ok(updated.includes('\r\n'), 'CRLF preserved');
+  assert.ok(updated.includes('    build: true # review note\r\n    skills: [guide, migrate]'), updated);
+  assert.ok(updated.includes('  esbuild: { build: true, skills: [cli] }'), 'flow entry untouched');
+  assert.ok(!updated.includes('sharp: false'), 'shadowed allowBuilds entry removed');
+  assert.ok(updated.includes('allowBuilds:\r\n  legacy: true'), 'unrelated allowBuilds entry kept');
+
+  const flowDenied = decisionEdit({ manager: 'pnpm', name: 'esbuild', version: '0.17.19', allow: false, yamlText: updated }).text;
+  assert.ok(flowDenied.includes('  esbuild: { build: false, skills: [cli] }'), 'flow style and skills preserved');
+
+  const groupedYaml = [
+    'permissions:',
+    '  unused: ignore',
+    '  rules:',
+    '    drizzle-kit:',
+    '      skills: [guide]',
+  ].join('\n') + '\n';
+  const groupedNext = decisionEdit({ manager: 'pnpm', name: 'drizzle-kit', version: '1.0.0', allow: true, yamlText: groupedYaml }).text;
+  assert.strictEqual(groupedNext, [
+    'permissions:',
+    '  unused: ignore',
+    '  rules:',
+    '    drizzle-kit:',
+    '      build: true',
+    '      skills: [guide]',
+  ].join('\n') + '\n');
+
+  assert.throws(
+    () => decisionEdit({ manager: 'pnpm', name: 'sharp', version: '0.33.5', allow: true, yamlText: 'permissions: &anchor\n' }),
+    /unsupported YAML syntax/,
+  );
+});
+
 test('decisionEdit: yarn writes dependenciesMeta.built and says what else it needs', () => {
   const before = '{"dependenciesMeta":{"sharp":{"optional":true}}}';
   const { text, note } = decisionEdit({ manager: 'yarn', name: 'sharp', version: '0.33.5', allow: true, pkgText: before });
