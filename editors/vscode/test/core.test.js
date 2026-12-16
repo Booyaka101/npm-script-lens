@@ -257,6 +257,126 @@ test('a pnpm denial in the yaml clears the package.json warning too', () => {
     'denied entries are not overrides');
 });
 
+test('readDecisions reads pnpm permissions.<pkg>.build with precedence over allowBuilds', () => {
+  const yaml = [
+    'allowBuilds:',
+    '  sharp: false',
+    '  esbuild: true',
+    '  only-ab: true',
+    '  skills-host: true',
+    'permissions:',
+    '  sharp:',
+    '    build: true',
+    '    skills: [guide]',
+    '  esbuild: { build: false, skills: [cli] }',
+    '  skills-host:',
+    '    skills: [lint]',
+    '  skills-only:',
+    '    skills: false',
+  ].join('\n') + '\n';
+  const d = readDecisions('{}', yaml);
+  assert.strictEqual(decisionFor(d, 'sharp', '0.33.5'), true, 'permissions.build: true beats allowBuilds: false');
+  assert.strictEqual(decisionFor(d, 'esbuild', '0.17.19'), false, 'flow permissions.build: false beats allowBuilds: true');
+  assert.strictEqual(decisionFor(d, 'only-ab', '1.0.0'), true, 'allowBuilds-only entry still applies');
+  assert.strictEqual(decisionFor(d, 'skills-host', '1.0.0'), true, 'skills-only permissions entry does not hide allowBuilds');
+  assert.strictEqual(decisionFor(d, 'skills-only', '1.0.0'), undefined, 'skills-only entry without build stays undecided');
+});
+
+test('readDecisions supports grouped permissions.rules and degrades cleanly on malformed permissions', () => {
+  const grouped = [
+    'permissions:',
+    '  unused: warn',
+    '  rules:',
+    "    '@scope/pkg':",
+    '      build: true',
+    '    sharp:',
+    '      build: false',
+  ].join('\n') + '\n';
+  const dg = readDecisions('{}', grouped);
+  assert.strictEqual(decisionFor(dg, '@scope/pkg', '1.0.0'), true);
+  assert.strictEqual(decisionFor(dg, 'sharp', '0.33.5'), false);
+
+  // Mid-edit malformed permissions falls back to allowBuilds and package.json without throwing.
+  const broken = 'allowBuilds:\n  sharp: true\npermissions: &bad\n  esbuild: 123\n';
+  const db = readDecisions('{"allowScripts":{"esbuild@0.17.19":false}}', broken);
+  assert.strictEqual(decisionFor(db, 'sharp', '0.33.5'), true);
+  assert.strictEqual(decisionFor(db, 'esbuild', '0.17.19'), false);
+});
+
+test('findYamlKeyLine anchors on permissions.<pkg>.build across block, flow, grouped, and quoted keys', () => {
+  const blockYaml = [
+    'allowBuilds:',
+    '  sharp: true',
+    'permissions:',
+    '  sharp:',
+    '    skills: [guide]',
+    '    build: true',
+    "  '@scope/x': { build: true, skills: [cli] }",
+    '  skills-only:',
+    '    skills: [lint]',
+  ].join('\n') + '\n';
+  assert.strictEqual(findYamlKeyLine(blockYaml, 'sharp'), 5, 'prefers permissions.sharp.build over allowBuilds');
+  assert.strictEqual(findYamlKeyLine(blockYaml, '@scope/x'), 6, 'single-quoted flow entry anchors on its line');
+  assert.strictEqual(findYamlKeyLine(blockYaml, 'skills-only'), 7, 'skills-only falls back to package key line');
+
+  const groupedYaml = [
+    'permissions:',
+    '  unused: ignore',
+    '  rules:',
+    '    esbuild:',
+    '      build: true',
+  ].join('\n') + '\n';
+  assert.strictEqual(findYamlKeyLine(groupedYaml, 'esbuild'), 4);
+
+  const abWinsForSkillsOnly = [
+    'allowBuilds:',
+    '  sharp: true',
+    'permissions:',
+    '  sharp:',
+    '    skills: [guide]',
+  ].join('\n') + '\n';
+  assert.strictEqual(findYamlKeyLine(abWinsForSkillsOnly, 'sharp'), 1, 'skills-only permissions entry keeps allowBuilds anchor');
+});
+
+test('diagnosticsForWorkspaceYaml anchors overrides on permissions.<pkg>.build and warns on shadowed allowBuilds', () => {
+  const yaml = [
+    'allowBuilds:',
+    '  esbuild: true',
+    '  sharp: false',
+    'permissions:',
+    '  esbuild:',
+    '    build: false',
+    '  sharp:',
+    '    skills: [guide]',
+    '    build: true',
+  ].join('\n') + '\n';
+  const diags = diagnosticsForWorkspaceYaml(yaml, RESULTS, { recommended: RECOMMENDED });
+  const overrides = diags.filter((d) => d.state === 'override');
+  assert.strictEqual(overrides.length, 1);
+  assert.strictEqual(overrides[0].name, 'sharp');
+  assert.strictEqual(overrides[0].line, 8, 'override anchors on permissions.sharp.build');
+
+  const shadowed = diags.filter((d) => d.state === 'shadowed');
+  assert.deepStrictEqual(shadowed.map((d) => [d.shadowed, d.line, d.severity]), [
+    ['esbuild', 1, 'warning'],
+    ['sharp', 2, 'warning'],
+  ]);
+  assert.ok(shadowed[0].message.includes('permissions.esbuild.build (false)'));
+  assert.ok(shadowed[1].message.includes('permissions.sharp.build (true)'));
+  assert.strictEqual(shadowed[0].name, undefined, 'shadowed warnings omit package name so quick-fixes do not offer pkg@undefined');
+});
+
+test('diagnosticsForWorkspaceYaml surfaces a parse warning on malformed permissions without throwing', () => {
+  const yaml = 'allowBuilds:\n  sharp: true\npermissions:\n  esbuild:\n    build: "yes"\n';
+  const diags = diagnosticsForWorkspaceYaml(yaml, RESULTS, { recommended: RECOMMENDED });
+  const partial = diags.find((d) => d.risk === 'PARTIAL');
+  assert.ok(partial, 'malformed permissions emits a PARTIAL diagnostic');
+  assert.strictEqual(partial.line, 4, 'anchored on the offending build line');
+  assert.strictEqual(partial.severity, 'warning');
+  const sharpOverride = diags.find((d) => d.name === 'sharp');
+  assert.ok(sharpOverride && sharpOverride.line === 1, 'allowBuilds diagnostics still anchor');
+});
+
 // --- signal rendering ------------------------------------------------------
 
 test('readableSignal renders gyp macro syntax as plain $VAR', () => {

@@ -13,7 +13,7 @@ const path = require('node:path');
 const { npmFullVersion, npmDryRunPending, classifyDryRun } = require('./review');
 const { resolveLockfile } = require('./lockfiles');
 const { REGISTRY } = require('./registry');
-const { managerFor } = require('./pm-contract');
+const { managerFor, MANAGERS } = require('./pm-contract');
 const { analyzeSources, checkSourceConfig, readSourceConfig, versionGte } = require('./sources');
 const {
   MIN_ALLOWSCRIPTS_NPM, ALLOWSCRIPTS_FIELD, DRY_RUN_ARGS, UNREVIEWED_KEY,
@@ -33,10 +33,36 @@ function checkNpmVersion(add, { major }) {
 // Which package manager's allowlist does `allow` target here?
 function checkPackageManager(add, { target }) {
   try {
-    const m = managerFor(resolveLockfile(target).type);
-    add('package manager', 'ok', `detected ${m.label}, so allow targets ${m.nativeKey} in ${m.allowlistFile}`);
+    const lock = resolveLockfile(target);
+    const m = managerFor(lock.type);
+    const key = m.nativeKeyFor ? m.nativeKeyFor(path.dirname(lock.path)) : m.nativeKey;
+    add('package manager', 'ok', `detected ${m.label}, so allow targets ${key} in ${m.allowlistFile}`);
   } catch {
     add('package manager', 'info', 'no lockfile at this path, so allow defaults to npm (allowScripts in package.json)');
+  }
+}
+
+// Report allowBuilds entries shadowed by permissions.<pkg>.build (and surface
+// pnpm-workspace.yaml parse errors cleanly without failing doctor).
+function checkPnpmPermissions(add, { target, projectDir }) {
+  let lockType = null;
+  let inspectDir = projectDir;
+  try {
+    const lock = resolveLockfile(target);
+    lockType = lock.type;
+    inspectDir = path.dirname(lock.path);
+  } catch { /* fall back to projectDir when pnpm-workspace.yaml exists without a lockfile */ }
+  if (lockType && lockType !== 'pnpm') return;
+  if (!fs.existsSync(path.join(inspectDir, 'pnpm-workspace.yaml'))) return;
+  try {
+    const ws = MANAGERS.pnpm.inspect(inspectDir);
+    const shadowed = ws.shadowed || ws.shadowedAllowBuilds || [];
+    if (shadowed.length > 0) {
+      add('pnpm permissions', 'warn',
+        `allowBuilds ${shadowed.length === 1 ? 'entry' : 'entries'} shadowed by permissions.<pkg>.build: ${shadowed.join(', ')}. Run \`npx npm-script-lens sync --write\` to clean up redundant entries`);
+    }
+  } catch (err) {
+    add('pnpm permissions', 'warn', `could not parse pnpm-workspace.yaml: ${err.message}`);
   }
 }
 
@@ -278,6 +304,7 @@ async function runDoctor({ path: target = '.', offline = false, live = true } = 
 
   checkNpmVersion(add, ctx);
   checkPackageManager(add, ctx);
+  checkPnpmPermissions(add, ctx);
   checkAllowScriptsEnforcement(add, ctx);
   checkDryRunParser(add);
   await checkLiveProbe(add, ctx);

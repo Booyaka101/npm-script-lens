@@ -282,6 +282,7 @@
   },
   "scripts": {
     "test": "node --test",
+    "sync:pnpm-yaml": "node -e \"require('node:fs').copyFileSync('../../src/pnpm-yaml.js', 'src/pnpm-yaml.js')\"",
     "preflight": "node scripts/preflight.mjs",
     "vscode:publish": "node scripts/preflight.mjs && vsce publish",
     "test:vscode": "node e2e/run.js"

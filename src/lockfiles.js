@@ -713,8 +713,163 @@ function collectNonRegistryDeps(lock, type) {
   return nonRegistryFromNpm(typeof lock === 'string' ? JSON.parse(lock) : lock);
 }
 
+// Parse inline YAML flow `{type: git, repo: '...', commit: ...}` or `key: val`
+// properties inside a pnpm-lock.yaml `resolution:` field without a YAML dep.
+function parseInlineResolution(flowText) {
+  const out = {};
+  const inner = flowText.slice(1, -1).trim();
+  if (!inner) return out;
+  for (const part of inner.split(',')) {
+    const colon = part.indexOf(':');
+    if (colon <= 0) continue;
+    const k = part.slice(0, colon).trim().replace(/^['"]|['"]$/g, '');
+    const v = part.slice(colon + 1).trim().replace(/^['"]|['"]$/g, '');
+    if (k && v) out[k] = v;
+  }
+  return out;
+}
+
+// Additive pnpm-lock.yaml pass for selector evaluation: collects non-registry
+// (git, remote tarball) and pnpm 12.29+ crate dependencies with their lockKey
+// and `resolution:` metadata. Leaves parsePnpmLock() output unchanged.
+function collectPnpmExtraDeps(text) {
+  const base = nonRegistryFromPnpm(String(text));
+  const byKey = new Map();
+  for (const r of base) {
+    byKey.set(`${r.kind}:${r.name}:${r.resolved || r.spec || ''}`, {
+      name: r.name,
+      kind: r.kind,
+      spec: r.spec,
+      resolved: r.resolved,
+      parents: r.parents,
+    });
+  }
+
+  let section = null;
+  let current = null;
+  let inResolution = false;
+
+  const flushCurrent = () => {
+    if (!current) return;
+    const { rawKey, name, crateVersion, res } = current;
+    current = null;
+    inResolution = false;
+    const resType = res.type ? String(res.type).toLowerCase() : null;
+    if (crateVersion !== null || resType === 'crate') {
+      const depName = name || (rawKey.startsWith('crate:') ? rawKey.slice(6).split('@')[0] : rawKey.split('@')[0]);
+      if (!depName) return;
+      const version = crateVersion || res.version || null;
+      byKey.set(`crate:${depName}:${version || ''}`, {
+        name: depName,
+        version,
+        kind: 'crate',
+        lockKey: rawKey,
+        resolution: Object.keys(res).length ? res : { type: 'crate' },
+      });
+      return;
+    }
+    if (resType === 'git' || res.repo) {
+      const depName = name || (rawKey.indexOf('@', 1) > 0 ? rawKey.slice(0, rawKey.indexOf('@', 1)) : null);
+      if (!depName) return;
+      for (const [k, existing] of byKey) {
+        if (existing.name === depName && existing.kind === 'git') byKey.delete(k);
+      }
+      byKey.set(`git:${depName}:${res.repo || rawKey}:${res.commit || ''}`, {
+        name: depName,
+        kind: 'git',
+        lockKey: rawKey,
+        resolution: { type: 'git', repo: res.repo || rawKey, commit: res.commit || null },
+      });
+      return;
+    }
+    if (resType === 'tarball' || (res.tarball && !res.integrity)) {
+      const depName = name || (rawKey.indexOf('@', 1) > 0 ? rawKey.slice(0, rawKey.indexOf('@', 1)) : null);
+      if (!depName) return;
+      const tail = rawKey.indexOf('@', 1) > 0 ? rawKey.slice(rawKey.indexOf('@', 1) + 1) : rawKey;
+      if (!/^https?:\/\//i.test(tail) && resType !== 'tarball') return;
+      for (const [k, existing] of byKey) {
+        if (existing.name === depName && existing.kind === 'remote') byKey.delete(k);
+      }
+      byKey.set(`remote:${depName}:${res.tarball}`, {
+        name: depName,
+        kind: 'remote',
+        lockKey: rawKey,
+        resolved: res.tarball,
+        resolution: res,
+      });
+    }
+  };
+
+  for (const line of String(text).split(/\r?\n/)) {
+    const top = line.match(/^(\w+):[ \t]*$/);
+    if (top) { flushCurrent(); section = top[1]; continue; }
+    if (line.length > 0 && line[0] !== ' ' && line[0] !== '\t') { flushCurrent(); section = null; continue; }
+    if (section !== 'packages') continue;
+
+    if (line.startsWith('  ') && line.length > 2 && line[2] !== ' ' && line[2] !== '\t' && line[2] !== '#') {
+      const trimmed = line.slice(2).trimEnd();
+      const bodyKey = trimmed.endsWith('{}') ? trimmed.slice(0, -2).trimEnd() : trimmed;
+      const colonIdx = bodyKey.endsWith(':') ? bodyKey.length - 1 : -1;
+      if (colonIdx > 0) {
+        flushCurrent();
+        const rawKey = bodyKey.slice(0, colonIdx).trim().replace(/^['"]|['"]$/g, '');
+        const cleanKey = rawKey.replace(/\([^)]*\)/g, '');
+        let name = null;
+        let crateVersion = null;
+        if (cleanKey.startsWith('crate:')) {
+          const rest = cleanKey.slice(6);
+          const at = rest.indexOf('@');
+          name = at > 0 ? rest.slice(0, at) : rest;
+          crateVersion = at > 0 ? rest.slice(at + 1) : '';
+        } else {
+          const at = cleanKey.indexOf('@', 1);
+          if (at > 0 && cleanKey.slice(at + 1).startsWith('crate:')) {
+            name = cleanKey.slice(0, at);
+            crateVersion = cleanKey.slice(at + 7);
+          }
+        }
+        current = { rawKey, name, crateVersion, res: {} };
+        continue;
+      }
+    }
+    if (!current) continue;
+
+    if (line.startsWith('    name:')) {
+      const val = line.slice(9).trim().replace(/^['"]|['"]$/g, '');
+      if (val) current.name = val;
+      inResolution = false;
+      continue;
+    }
+
+    if (line.startsWith('    resolution:')) {
+      const rest = line.slice(15).trim();
+      if (rest.startsWith('{') && rest.endsWith('}')) {
+        Object.assign(current.res, parseInlineResolution(rest));
+        inResolution = false;
+      } else {
+        inResolution = rest === '';
+      }
+      continue;
+    }
+    if (line.startsWith('    ') && line.length > 4 && line[4] !== ' ' && line[4] !== '\t') {
+      inResolution = false;
+      continue;
+    }
+    if (inResolution && line.startsWith('      ') && line.length > 6 && line[6] !== ' ') {
+      const sep = line.indexOf(':', 6);
+      if (sep > 6) {
+        const k = line.slice(6, sep).trim();
+        const v = line.slice(sep + 1).trim().replace(/^['"]|['"]$/g, '');
+        if (k && v) current.res[k] = v;
+      }
+    }
+  }
+  flushCurrent();
+  return [...byKey.values()];
+}
+
 module.exports = {
   LOCKFILE_NAMES, collectNpmDeps, parseYarnLock, parsePnpmLock, parseBunLock,
   resolveLockfile, lockfileAnchor, projectLabels, loadDeps, viaChain, classifySourceSpec, collectNonRegistryDeps,
-  findProjects, discoverLockfiles, nearestLockfileUp,
+  collectPnpmExtraDeps, findProjects, discoverLockfiles, nearestLockfileUp,
 };

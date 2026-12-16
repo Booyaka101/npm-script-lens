@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseYarnLock, parsePnpmLock, parseBunLock, resolveLockfile, viaChain } = require('../src/lockfiles');
+const { parseYarnLock, parsePnpmLock, parseBunLock, resolveLockfile, viaChain, collectPnpmExtraDeps } = require('../src/lockfiles');
 
 const byKey = ({ deps }) => Object.fromEntries(deps.map((d) => [d.name, d.version]));
 const edgeObj = ({ edges }) => Object.fromEntries([...edges].map(([k, v]) => [k, [...v].sort()]));
@@ -170,4 +170,35 @@ test('resolveLockfile: type detection and directory search order', () => {
   const only = fs.mkdtempSync(path.join(os.tmpdir(), 'lens-bunb-'));
   fs.writeFileSync(path.join(only, 'bun.lockb'), 'binary');
   assert.throws(() => resolveLockfile(only), /save-text-lockfile/);
+});
+
+test('collectPnpmExtraDeps extracts crate, git, and tarball resolutions without registry noise', () => {
+  const yaml = [
+    "lockfileVersion: '9.0'",
+    'packages:',
+    '  esbuild@0.25.0:',
+    '    resolution: {integrity: sha512-abc}',
+    "  'cargo-nextest@crate:0.9.87':",
+    '    resolution: {type: crate}',
+    "  'bar@git+https://github.com/org/bar.git#abc123':",
+    "    resolution: {type: git, repo: 'https://github.com/org/bar.git', commit: abc123}",
+    "  'baz@1.0.0':",
+    '    resolution:',
+    '      type: git',
+    "      repo: 'https://github.com/org/baz.git'",
+    '      commit: def456',
+    "  'tgzpkg@https://example.com/tgzpkg-1.0.0.tgz':",
+    "    resolution: {tarball: 'https://example.com/tgzpkg-1.0.0.tgz'}",
+  ].join('\n');
+  const extras = collectPnpmExtraDeps(yaml);
+  const byName = Object.fromEntries(extras.map((d) => [d.name, d]));
+  assert.strictEqual(byName.esbuild, undefined, 'registry deps excluded from extra deps');
+  assert.strictEqual(byName['cargo-nextest'].kind, 'crate');
+  assert.strictEqual(byName['cargo-nextest'].version, '0.9.87');
+  assert.strictEqual(byName.bar.kind, 'git');
+  assert.strictEqual(byName.bar.resolution.commit, 'abc123');
+  assert.strictEqual(byName.baz.kind, 'git');
+  assert.strictEqual(byName.baz.resolution.commit, 'def456');
+  assert.strictEqual(byName.tgzpkg.kind, 'remote');
+  assert.strictEqual(byName.tgzpkg.resolved, 'https://example.com/tgzpkg-1.0.0.tgz');
 });

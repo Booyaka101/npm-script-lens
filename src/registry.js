@@ -12,6 +12,8 @@ const REGISTRY = process.env.NPM_SCRIPT_LENS_REGISTRY || 'https://registry.npmjs
 const LIFECYCLE = ['preinstall', 'install', 'postinstall'];
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const TEXT_FILE = /\.(js|cjs|mjs|ts|mts|cts|json|gyp|gypi)$/;
+// pnpm 12.11+ / 12.18+ agent skills live at skills/<name>/SKILL.md up to 3 levels deep.
+const isSkillFile = (rel) => /^skills\/(?:[^/]+\/){1,3}SKILL\.md$/.test(rel);
 // Node runs a bin by its #! line whatever its name (bin/cli, bin/crc32.njs),
 // so any other file is kept when it opens with one.
 const isScript = (buf) => buf[0] === 0x23 && buf[1] === 0x21;
@@ -59,7 +61,7 @@ async function downloadTarball(url) {
     const extract = tar.extract();
     extract.on('entry', (header, stream, next) => {
       const p = header.name.replace(/^[^/]+\//, '');
-      const text = TEXT_FILE.test(p);
+      const text = TEXT_FILE.test(p) || isSkillFile(p);
       const fits = header.size <= MAX_FILE_BYTES;
       if (header.type === 'file' && !fits) skipped.push(p);
       let keep = fits && (text || header.type === 'file');
@@ -151,7 +153,7 @@ function indexLocalDir(dir, limit) {
       if (e.isDirectory()) walk(full, r);
       else if (e.isFile()) {
         if (fs.statSync(full).size > MAX_FILE_BYTES) skipped.push(r);
-        else if (TEXT_FILE.test(e.name) || opensWithShebang(full)) files.set(r, fs.readFileSync(full, 'utf8'));
+        else if (TEXT_FILE.test(e.name) || isSkillFile(r) || opensWithShebang(full)) files.set(r, fs.readFileSync(full, 'utf8'));
       }
     }
   };
