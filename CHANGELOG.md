@@ -1,5 +1,65 @@
 # Changelog
 
+## 1.20.0 (2026-12-17)
+
+### Added
+
+- **pnpm 12.11+ `permissions.<pkg>.build` support (`src/pm-contract.js`, `allow`, `review`, `sync`, `doctor`):**
+  Natively reads, reconciles, and writes `permissions.<pkg>.build` in `pnpm-workspace.yaml`
+  with zero YAML dependencies while preserving comments, unrelated keys, indentation,
+  CRLF/LF endings, quoted package keys (`'@scope/pkg'`, `"pkg@1.2.3"`), inline comments,
+  and sibling `skills` or custom capability properties (flow lists, multi-line sequences,
+  and inline package objects), as well as pnpm 12.24+ `permissions.rules` / `permissions.unused`.
+- **`--pnpm-permissions` opt-in flag (`allow`, `review`, `sync`):**
+  Writes and emits `permissions.<pkg>.build` even when `pnpm-workspace.yaml` does not
+  already contain a `permissions:` block (defaulting to `allowBuilds` when `permissions:`
+  is absent so legacy workspaces do not churn).
+- **pnpm selector evaluation (`src/pnpm-selectors.js`, `src/lockfiles.js`, `sync`, `review`, `allow`):**
+  Evaluates exact version pins (`pkg@1.2.3`, stripping SemVer `+build` metadata), `||`
+  version alternatives (`nx@21.6.4 || 21.6.5`), glob patterns (`@scope/*`, `*-plugin`),
+  pnpm 12.29+ `crate:<name>` and `<name>@crate:<version>` selectors, and git/tarball URL
+  selectors against locked dependencies (including additive `collectPnpmExtraDeps` for
+  crate and git/tarball lockfile metadata). Active selectors are preserved instead of
+  pruned as stale; malicious packages under exact selectors flip to `false`, and
+  malicious versions under broad globs add a pinned `name@version: false` denial.
+- **Dependency agent skill inspection (`src/skills.js`, `src/registry.js`, `review`):**
+  Indexes `skills/.../SKILL.md` files (depth 1 to 3 below `skills/`, matching pnpm 12.18+
+  nesting) from both registry tarballs and offline `node_modules`. `review` and
+  `review --json` extract YAML frontmatter, flag shell execution, external URLs,
+  credential references, and prompt-override patterns, and evaluate each skill against
+  `permissions.<pkg>.skills` and workspace `skills.dirs: []`.
+- **Shadowed `allowBuilds` reporting in `doctor` (`src/doctor.js`):**
+  Inspects `pnpm-workspace.yaml` via `MANAGERS.pnpm.inspect`, emits a `warn` check
+  listing `allowBuilds` entries shadowed by `permissions.<pkg>.build` (recommending
+  `npx npm-script-lens sync --write`), and reports YAML parse errors cleanly without
+  crashing.
+- **VS Code `permissions.<pkg>.build` parity (`src/pnpm-yaml.js`, `editors/vscode`):**
+  Extracted the dependency-free pnpm YAML reader/writer into `src/pnpm-yaml.js` and
+  bundled a byte-identical copy in `editors/vscode/src/pnpm-yaml.js`. In-editor
+  diagnostics, line anchoring, shadowed `allowBuilds` warnings, and quick-fixes now
+  understand `permissions.<pkg>.build` with byte-level CLI parity.
+
+### Changed
+
+- **pnpm read precedence and coverage:** `MANAGERS.pnpm.readExisting` reads both
+  `allowBuilds` and `permissions.<pkg>.build`, letting boolean `permissions.<pkg>.build`
+  entries override `allowBuilds[pkg]` and ignoring `skills`-only entries without `build:`
+  so they stay pending in `review`, `allow`, and `sync`.
+- **pnpm write and prune semantics:** When `permissions:` is present (or `--pnpm-permissions`
+  is passed), `allow --write`, `review --output-allowscripts`, and `sync --write` set
+  `build: true|false` under `permissions.<pkg>` while preserving `skills` and sibling
+  properties. Pruning a stale package deletes only `build:` when `skills` or other keys
+  remain, and removes the package entry only when `build:` was its sole key. Overlapping
+  `allowBuilds` entries shadowed by `permissions.<pkg>.build` are warned on and cleaned
+  during writes.
+- **`sync`, `review`, and `allow` parity:** Removed the unsupported `permissions:` guard in
+  `syncNameKeyed`, updated `sync` reports and `review --json` to surface `permissions`
+  separately from `allowBuilds`, excluded packages already decided in
+  `permissions.<pkg>.build` from `allow` and `review`, and updated `doctor` target reporting.
+  Top-level flow mappings, anchors, aliases, merge keys, tabs, duplicate keys, and
+  non-boolean `build` values continue to fail conservatively with exit 2 before network
+  calls or disk writes.
+
 ## 1.19.0 (2026-12-08)
 
 ### Added

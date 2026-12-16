@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.20.0
+
+Adds full pnpm 12.11+ `permissions.<pkg>.build` parity with CLI 1.20.0 via a bundled copy of the shared `pnpm-yaml.js` parser/writer:
+
+- Reads `permissions.<pkg>.build` with precedence over `allowBuilds` (ignoring `skills`-only entries and falling back cleanly while editing malformed YAML).
+- Anchors `pnpm-workspace.yaml` squiggles and hover diagnostics on `permissions.<pkg>.build`, warns on shadowed `allowBuilds` lines, and surfaces line-anchored YAML parse warnings.
+- Quick-fix actions update `permissions.<pkg>.build` identically to the CLI, preserving sibling `skills` blocks, comments, flow/block styles, grouped `permissions.rules` / `permissions.unused`, and CRLF/LF line endings while cleaning shadowed `allowBuilds` entries.
+
 ## 1.18.1
 
 Tracks CLI 1.18.1, which repairs pnpm `sync` when a previously approved
