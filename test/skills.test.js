@@ -155,8 +155,8 @@ test('analyzeSkillContent: classifies clean, notice, warn, and high signals accu
   ].join('\n'));
   assert.strictEqual(notice.risk, 'notice');
   assert.ok(notice.signals.some((s) => s.code === 'pkg-exec'));
-  assert.ok(notice.signals.some((s) => s.code === 'external-url' && s.match.includes('docs.aws.amazon.com')));
-  assert.ok(!notice.signals.some((s) => s.match.includes('localhost')), 'localhost excluded');
+  assert.ok(notice.signals.some((s) => s.code === 'external-url' && s.match === 'https://docs.aws.amazon.com/sdk'));
+  assert.ok(!notice.signals.some((s) => s.code === 'external-url' && new URL(s.match).hostname === 'localhost'), 'localhost excluded');
   assert.ok(!notice.signals.some((s) => s.code === 'cred-path'), 'docs.aws.amazon.com must not trigger cred-path');
   assert.ok(notice.signals.some((s) => s.code === 'env-ref' && s.match === 'process.env.NODE_ENV'));
 
