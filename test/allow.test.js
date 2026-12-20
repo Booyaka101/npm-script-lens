@@ -123,7 +123,6 @@ before(async () => {
         '/highpkg/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node h.js' }, dist: { tarball: `http://127.0.0.1:${port}/high.tgz` } },
         '/highpkg/2.0.0': { version: '2.0.0', scripts: { postinstall: 'node h.js' }, dist: { tarball: `http://127.0.0.1:${port}/high.tgz` } },
         '/@scope%2fpkg/2.0.0': { version: '2.0.0', scripts: { postinstall: 'node l.js' }, dist: { tarball: `http://127.0.0.1:${port}/low.tgz` } },
-        '/@scope/pkg/2.0.0': { version: '2.0.0', scripts: { postinstall: 'node l.js' }, dist: { tarball: `http://127.0.0.1:${port}/low.tgz` } },
         '/malpkg/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node m.js' }, dist: { tarball: `http://127.0.0.1:${port}/mal.tgz` } },
         '/cleanpkg/1.0.0': { version: '1.0.0', scripts: {} },
       }[req.url];

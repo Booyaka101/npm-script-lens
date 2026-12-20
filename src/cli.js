@@ -670,13 +670,14 @@ function reconcilePnpmEntries(existing, pnpmMeta, results, extraDeps, policy) {
   const kept = [], added = [], removed = [], changed = [];
   const patternKeys = new Set();
   const bareKeys = new Set();
-  const versionPinnedKeys = new Set();
+  const versionPinnedKeys = new Map();
   const removedVersionNames = new Set();
 
   for (const key of Object.keys(existing)) {
     if (isPnpmSelectorPattern(key)) {
       patternKeys.add(key);
-      if (parsePnpmSelector(key).kind === 'version') versionPinnedKeys.add(key);
+      const parsed = parsePnpmSelector(key);
+      if (parsed.kind === 'version') versionPinnedKeys.set(key, parsed.name);
     } else {
       bareKeys.add(key);
     }
@@ -689,7 +690,7 @@ function reconcilePnpmEntries(existing, pnpmMeta, results, extraDeps, policy) {
       kept.push(key);
     } else {
       removed.push(key);
-      if (versionPinnedKeys.has(key)) removedVersionNames.add(parsePnpmSelector(key).name);
+      if (versionPinnedKeys.has(key)) removedVersionNames.add(versionPinnedKeys.get(key));
     }
   }
 
