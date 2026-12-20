@@ -53,7 +53,8 @@ const {
   evaluateSkillPermissions, formatSkillSummary,
 } = require('./skills');
 const { loadPolicy, evaluate: evaluatePolicy, trustPolicyConfig } = require('./policy');
-const { runtimeSignals, runtimePayloadFinding, gainedIocs } = require('./runtime');
+const { runtimeSignals, runtimePayloadFinding, gainedIocs, sandboxTraceFinding } = require('./runtime');
+const { assertSandboxAvailable, tracePackageScripts, mergeTraceIntoRows } = require('./sandbox-trace');
 const { parseSpec, fetchScripts, computeScriptDiff, computeRuntimeDiff, renderDiff } = require('./diff');
 
 const flatSignals = (rows) => rows.flatMap((r) => r.signals);
@@ -134,16 +135,16 @@ function loadPackage(dep, ctx, { allFiles = false } = {}) {
 // the registry. Returns { rows } or { error }. Under audit --runtime a cache
 // miss also returns the package, so its runtime code needs no second fetch.
 async function auditOne(dep, ctx) {
-  const { cache, deep } = ctx;
+  const { cache, deep, trace } = ctx;
   const cacheVer = deep ? `${dep.version}+deep` : dep.version;
-  const hit = cache ? cacheGet(dep.name, cacheVer) : null;
+  const hit = cache && !trace ? cacheGet(dep.name, cacheVer) : null;
   if (hit) return { rows: hit, cached: true };
   try {
-    const pkg = await loadPackage(dep, ctx, { allFiles: ctx.runtime });
+    const pkg = await loadPackage(dep, ctx, { allFiles: Boolean(ctx.runtime || trace) });
     const rows = analyzePackage(pkg);
     await enrichRows(rows, ctx);
-    if (cache) cacheSet(dep.name, cacheVer, rows);
-    return ctx.runtime ? { rows, pkg } : { rows };
+    if (cache && !trace) cacheSet(dep.name, cacheVer, rows);
+    return (ctx.runtime || trace) ? { rows, pkg } : { rows };
   } catch (err) {
     return { error: String(err.message || err).replace(/\|/g, '\\|') };
   }
@@ -186,12 +187,16 @@ async function runtimeOne(dep, ctx, pkg, baseVersion) {
 
 async function runAudit(lockPath, {
   concurrency = 8, log = () => {}, cache = true, diffBase = null, offline = false, trust = true, via = true, deep = false, trustAll = false, trustEvery = false,
-  runtime = false,
+  runtime = false, trace = false, traceTimeout = 15,
 } = {}) {
+  if (trace) {
+    const probe = assertSandboxAvailable();
+    log(`sandbox trace enforced: Linux Landlock ABI v${probe.landlock_abi} + seccomp-bpf${probe.netns ? ' + netns' : ''}`);
+  }
   const { lockPath: p, deps: allDeps, edges } = loadDeps(lockPath);
   const projectDir = path.dirname(p);
   const depsByName = new Map(allDeps.map((d) => [d.name, d]));
-  const ctx = { cache, offline, projectDir, deep, depsByName, runtime };
+  const ctx = { cache, offline, projectDir, deep, depsByName, runtime, trace };
   let deps = allDeps;
   const baseVersions = new Map();
   if (diffBase) {
@@ -217,6 +222,15 @@ async function runAudit(lockPath, {
         r.base = base.error
           ? { version: baseVer, gained: null }
           : { version: baseVer, gained: flatSignals(r.rows).filter((s) => !flatSignals(base.rows).includes(s)) };
+      }
+      if (trace && !r.error && pkg && Object.keys(pkg.scripts || {}).length > 0) {
+        const traced = tracePackageScripts(pkg, { timeoutSec: traceTimeout });
+        if (traced) {
+          r.rows = mergeTraceIntoRows(r.rows, traced.scripts);
+          r.sandboxTrace = traced;
+          const finding = sandboxTraceFinding(traced);
+          if (finding) r.sandboxFinding = finding;
+        }
       }
       if (runtime && !r.error) Object.assign(r, await runtimeOne(dep, ctx, pkg, baseVer));
       if (via && edges.size > 0) {
@@ -479,16 +493,24 @@ async function auditAction(opts) {
   cooldownConfigGate(opts.path, opts);
 }
 
-const auditRunOpts = (opts, diffBase = null) => ({
-  log: (m) => process.stderr.write(`${m}\n`),
-  cache: opts.cache,
-  trust: opts.trust,
-  offline: opts.offline,
-  deep: opts.deep,
-  diffBase,
-  trustEvery: opts.cooldown !== undefined && opts.trust,
-  runtime: Boolean(opts.runtime || opts.failOnRuntimePayload),
-});
+const auditRunOpts = (opts, diffBase = null) => {
+  const traceTimeout = opts.traceTimeout !== undefined ? Number(opts.traceTimeout) : 15;
+  if (opts.trace && (!Number.isFinite(traceTimeout) || traceTimeout <= 0)) {
+    throw new Error(`--trace-timeout expects positive seconds, got: ${opts.traceTimeout}`);
+  }
+  return {
+    log: (m) => process.stderr.write(`${m}\n`),
+    cache: opts.cache,
+    trust: opts.trust,
+    offline: opts.offline,
+    deep: opts.deep,
+    diffBase,
+    trustEvery: opts.cooldown !== undefined && opts.trust,
+    runtime: Boolean(opts.runtime || opts.failOnRuntimePayload),
+    trace: Boolean(opts.trace),
+    traceTimeout,
+  };
+};
 
 async function auditProject(target, opts) {
   let diffBase = opts.diff || null;
@@ -1805,6 +1827,8 @@ if (require.main === module) {
     .option('--fail-on-runtime-bootstrap', 'exit 1 if any package\'s install-time code fetches or installs another JavaScript runtime (bun, deno), the ChainDrop pattern; policy runtimeBootstrapPolicy: "fail" arms the same gate from the policy file')
     .option('--runtime', 'also read the code each package runs when required (main, exports, bin) and report RUNTIME_PAYLOAD: C2 endpoints, exfil endpoints, node started on a bundled file, or an obfuscator.io string-array payload, the btree pattern. Downloads every tarball')
     .option('--fail-on-runtime-payload', 'exit 1 on any HIGH RUNTIME_PAYLOAD (an exfil endpoint, or two payload kinds together); implies --runtime')
+    .option('--trace', 'execute install scripts inside a Linux kernel sandbox (Landlock + seccomp-bpf + unprivileged netns + canary credentials) and merge observed exec/net/cred_read/fs_write capabilities into the risk report. Fails closed on non-Linux hosts or unsupported kernels')
+    .option('--trace-timeout <seconds>', 'per-script timeout in seconds for --trace (default 15)', '15')
     .option('--policy <file>', 'governance policy file holding trustPolicy / trustPolicyExclude / trustPolicyIgnoreAfter / runtimeBootstrapPolicy (default: script-lens.policy.json if present)')
     .action(auditAction);
   common(program.command('sync'))

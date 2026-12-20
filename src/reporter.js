@@ -172,6 +172,34 @@ function runtimePayloadSection(results) {
   return lines;
 }
 
+function sandboxTraceSection(results) {
+  const traced = results.filter((r) => r.sandboxTrace);
+  if (traced.length === 0) return [];
+  const meta = traced[0].sandboxTrace.sandbox || {};
+  const layers = [
+    meta.landlock_abi ? `Landlock ABI v${meta.landlock_abi}` : null,
+    meta.seccomp ? 'seccomp-bpf' : null,
+    meta.netns ? 'CLONE_NEWNET' : null,
+  ].filter(Boolean).join(' + ');
+  const lines = [`## Kernel sandbox trace (${traced.length})`, '',
+    `Install scripts were executed inside an isolated Linux kernel sandbox (${layers || 'kernel-enforced'}) with canary credentials and outbound network denied.`, ''];
+  for (const r of traced) {
+    const s = r.sandboxTrace.summary || {};
+    const parts = [];
+    if (s.net > 0) parts.push(`${s.net} net`);
+    if (s.cred_read > 0) parts.push(`${s.cred_read} cred_read`);
+    if (s.outside_workdir_writes > 0) parts.push(`${s.outside_workdir_writes} blocked fs_write escape`);
+    else if (s.fs_write > 0) parts.push(`${s.fs_write} fs_write`);
+    if (s.blocked > 0) parts.push(`${s.blocked} blocked`);
+    if (s.timed_out) parts.push('timed out');
+    const summaryText = parts.length > 0 ? parts.join(', ') : 'no sensitive runtime activity observed';
+    const badge = r.sandboxFinding ? `${BADGE[r.sandboxFinding.risk]} ` : `${BADGE.SAFE} `;
+    lines.push(`- \`${r.name}@${r.version}\` ${badge}${esc(summaryText)}`);
+  }
+  lines.push('');
+  return lines;
+}
+
 function buildReport(results, { note } = {}) {
   const scripted = results.filter((r) => r.rows.length > 0 || r.error || r.malicious);
   const payloads = results.filter((r) => r.runtimePayload).length;
@@ -214,6 +242,7 @@ function buildReport(results, { note } = {}) {
     }
     lines.push('');
   }
+  lines.push(...sandboxTraceSection(results));
   lines.push(...runtimeBootstrapSection(results));
   lines.push(...runtimePayloadSection(results));
   lines.push(...trustDowngradeSection(results));
@@ -367,6 +396,13 @@ const RUNTIME_PAYLOAD_RULE = {
   text: 'Runtime code (main/exports/bin) names a C2 or exfiltration endpoint, starts node on a file the package ships, or is an obfuscator.io string-array payload, the btree loader pattern: it runs when the package is used, with no install script',
 };
 
+// Kernel sandbox trace finding (--trace): runtime-observed network, canary
+// credential access, unexpected exec, or blocked filesystem escape.
+const SANDBOX_TRACE_RULE = {
+  id: 'sandbox-trace-behavior',
+  text: 'Install script exhibited sensitive or blocked runtime behavior inside the Linux kernel sandbox (Landlock + seccomp-bpf + netns + canary credentials)',
+};
+
 // binding.gyp / .gypi execution channels, reported alongside the risk rules.
 // A separate rule id so code-scanning can triage "this package's BUILD FILE
 // runs shell commands" apart from "this package's install SCRIPT does".
@@ -438,6 +474,15 @@ function buildSarif(results, { lockPath = 'package-lock.json', lockText = '', fi
         partialFingerprints: { runtimePayload: `runtime-payload:${r.name}@${r.version}` },
       });
     }
+    if (r.sandboxFinding && ['HIGH', 'MEDIUM'].includes(r.sandboxFinding.risk)) {
+      gypSarifResults.push({
+        ruleId: SANDBOX_TRACE_RULE.id,
+        level: r.sandboxFinding.risk === 'HIGH' ? 'error' : 'warning',
+        message: { text: `${r.name}@${r.version}: ${SANDBOX_TRACE_RULE.text}. ${r.sandboxFinding.signals.join(' | ')}` },
+        locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: lineOf(r.name) } } }],
+        partialFingerprints: { sandboxTrace: `sandbox-trace:${r.name}@${r.version}` },
+      });
+    }
     const gypSignals = (r.rows || []).flatMap((row) => (row.signals || []).filter((s) => s.startsWith('gyp: ')));
     if (gypSignals.length > 0) {
       gypSarifResults.push({
@@ -477,7 +522,7 @@ function buildSarif(results, { lockPath = 'package-lock.json', lockText = '', fi
           name: 'npm-script-lens',
           informationUri: 'https://github.com/Booyaka101/npm-script-lens',
           version: require('../package.json').version,
-          rules: [...Object.values(SARIF_RULES), GYP_RULE, RUNTIME_BOOTSTRAP_RULE, RUNTIME_PAYLOAD_RULE, ...Object.values(GAP_RULES), PUBLISH_RULE, PUBLISH_OIDC_RULE, ...Object.values(PUBLISH_GATE_RULES), HOOK_RULE, ...Object.values(PROVENANCE_RULES), TRUST_DOWNGRADE_RULE, COOLDOWN_CONFIG_RULE].map((rule) => ({
+          rules: [...Object.values(SARIF_RULES), GYP_RULE, SANDBOX_TRACE_RULE, RUNTIME_BOOTSTRAP_RULE, RUNTIME_PAYLOAD_RULE, ...Object.values(GAP_RULES), PUBLISH_RULE, PUBLISH_OIDC_RULE, ...Object.values(PUBLISH_GATE_RULES), HOOK_RULE, ...Object.values(PROVENANCE_RULES), TRUST_DOWNGRADE_RULE, COOLDOWN_CONFIG_RULE].map((rule) => ({
             id: rule.id,
             shortDescription: { text: rule.text },
           })),

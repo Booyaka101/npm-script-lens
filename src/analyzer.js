@@ -744,7 +744,7 @@ function score(signals, { runtime = false } = {}) {
   // during configure, before a single line of C is compiled. bootstrap too:
   // installing another JS runtime at install time is how ChainDrop stepped
   // outside every Node-focused monitor.
-  if (kinds.has('exec') || kinds.has('obf') || kinds.has('gyp') || kinds.has('bootstrap')) return 'HIGH';
+  if (kinds.has('exec') || kinds.has('obf') || kinds.has('gyp') || kinds.has('bootstrap') || kinds.has('sandbox-escape')) return 'HIGH';
   if (kinds.has('net')) return 'MEDIUM';
   if (kinds.has('fs') || kinds.has('env') || kinds.has('cred')) return 'LOW';
   return 'SAFE';

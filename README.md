@@ -291,6 +291,24 @@ output says `partial` (date-fns, with 1,480 exports targets, reaches it), and
 anything beyond it is unread. A declared entry point that is not in the
 tarball is reported with the reason, not fatal.
 
+## Kernel sandbox trace (`--trace`)
+
+Static AST analysis cannot resolve runtime-decoded URLs, native `.node` addons, or multi-stage shell scripts. Opt-in `audit --trace` executes each package's install scripts inside a real Linux kernel sandbox (`src/sandbox-trace.py`) enforced by:
+
+- **Landlock LSM** (ABI v1..v6+): confines filesystem writes to a disposable temporary workdir, mounts system and toolchain paths read-only, denies TCP bind/connect at ABI >= 4, and scopes IPC at ABI >= 6.
+- **seccomp-bpf** (`PR_SET_NO_NEW_PRIVS` + `SECCOMP_MODE_FILTER`): verifies syscall architecture (blocking 32-bit compat bypasses), blocks `io_uring_setup`/`ptrace`/raw sockets, denies IPv4/IPv6 `connect`/`bind`/`sendto`/`sendmsg` with `EACCES`, and traps `execve`, network, and write-intent syscalls.
+- **Unprivileged `CLONE_NEWUSER | CLONE_NEWNET`** when allowed by the host kernel, isolating the child in an empty network namespace.
+- **Canary credentials**: scrubs host secrets from the environment and populates a synthetic `$HOME` (`.npmrc`, `.aws/credentials`, `.ssh/id_rsa`, `.cargo/credentials.toml`, etc.) watched via Linux `inotify`, plus synthetic canary env tokens.
+
+```bash
+npx npm-script-lens audit --trace --fail-on-high
+npx npm-script-lens audit --offline --trace --json --trace-timeout 20
+```
+
+Each traced script emits the unified JSON capability trace (`{ schema, exec, net, cred_read, fs_write, blocked, sandbox }`, shared with `rust-symbol-audit`), merges observed signals into the package risk score, adds a `Kernel sandbox trace` section to Markdown reports, and emits SARIF rule `sandbox-trace-behavior`.
+
+**Fail-closed behavior:** `--trace` never falls back to Node `vm`, passive `strace`, or unsandboxed execution. On macOS, Windows, or Linux kernels without Landlock and seccomp-bpf, `audit --trace` exits with code 2 before running any install script.
+
 ## diff: what did an upgrade change in the install scripts?
 
 Before you bump a pin, see exactly which install-time behavior a new version adds or changes, the surface npm v12 will ask you to re-approve. `diff` compares the `preinstall`/`install`/`postinstall` scripts (and the implicit `node-gyp rebuild` that ships with a root `binding.gyp`) between two versions, straight from the registry:
