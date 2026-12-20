@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.1
+
+Tracks CLI 1.20.1, which keeps version-pinned `name@version` keys when pnpm
+`sync` reconciles stale `allowBuilds` or `permissions` entries. No extension
+UI changes.
+
 ## 1.20.0
 
 Adds full pnpm 12.11+ `permissions.<pkg>.build` parity with CLI 1.20.0 via a bundled copy of the shared `pnpm-yaml.js` parser/writer:

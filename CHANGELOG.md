@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.20.1 (2026-12-20)
+
+### Fixed
+
+- **pnpm `sync` preserves version-pinned selectors (`src/cli.js`):**
+  When a workspace uses exact `name@version` keys in `allowBuilds` or `permissions`
+  and a pinned dependency moves to a new version (leaving the old pin stale and the
+  new version uncovered), `sync` now emits and writes the new `name@version` key
+  instead of falling back to a bare package name. Workspaces whose existing entries
+  are all selectors (with at least one `version` selector and no bare keys) also
+  emit `name@version` for newly added scripted registry packages. Mixed bare+pinned
+  workspaces keep bare names for unrelated new packages, and unpinned workspaces
+  are unchanged.
+
 ## 1.20.0 (2026-12-17)
 
 ### Added

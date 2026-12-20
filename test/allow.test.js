@@ -121,6 +121,8 @@ before(async () => {
         '/low2/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node l.js' }, dist: { tarball: `http://127.0.0.1:${port}/low.tgz` } },
         '/low3/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node l.js' }, dist: { tarball: `http://127.0.0.1:${port}/low.tgz` } },
         '/highpkg/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node h.js' }, dist: { tarball: `http://127.0.0.1:${port}/high.tgz` } },
+        '/highpkg/2.0.0': { version: '2.0.0', scripts: { postinstall: 'node h.js' }, dist: { tarball: `http://127.0.0.1:${port}/high.tgz` } },
+        '/@scope%2fpkg/2.0.0': { version: '2.0.0', scripts: { postinstall: 'node l.js' }, dist: { tarball: `http://127.0.0.1:${port}/low.tgz` } },
         '/malpkg/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node m.js' }, dist: { tarball: `http://127.0.0.1:${port}/mal.tgz` } },
         '/cleanpkg/1.0.0': { version: '1.0.0', scripts: {} },
       }[req.url];
@@ -550,4 +552,88 @@ test('review and allow honor pnpm selectors (name@version, ||, globs) in permiss
   const aj = JSON.parse(allow.stdout);
   assert.deepStrictEqual(aj.permissions, { low3: { build: true } });
   assert.deepStrictEqual(aj._review, []);
+});
+
+test('sync preserves version pins for stale allowBuilds entries and all-pinned workspaces', async () => {
+  const dir = writePnpm('pnpmsyncpinned', ['low1@1.0.0', 'low2@1.0.0', 'highpkg@2.0.0']);
+  const wsFile = path.join(dir, 'pnpm-workspace.yaml');
+  fs.writeFileSync(wsFile, [
+    'allowBuilds:',
+    "  'low1@1.0.0': true",
+    "  'highpkg@1.0.0': true",
+  ].join('\n') + '\n');
+
+  const check = await runCli(['sync', '--check', '--path', dir, '--no-trust']);
+  assert.strictEqual(check.status, 1, check.stderr);
+  assert.match(check.stdout, /Removed \(no longer in the lockfile or no longer scripted\):\n- `highpkg@1\.0\.0`/);
+  assert.match(check.stdout, /- new: `highpkg@2\.0\.0` HIGH → false/);
+  assert.match(check.stdout, /- new: `low2@1\.0\.0` LOW → true/);
+  const block = JSON.parse(check.stdout.match(/```json\n([\s\S]*?)\n```/)[1]);
+  assert.deepStrictEqual(block, {
+    allowBuilds: {
+      'highpkg@2.0.0': false,
+      'low1@1.0.0': true,
+      'low2@1.0.0': true,
+    },
+  });
+
+  const write = await runCli(['sync', '--write', '--path', dir, '--no-trust']);
+  assert.strictEqual(write.status, 0, write.stderr);
+  const after = fs.readFileSync(wsFile, 'utf8');
+  assert.ok(!after.includes('highpkg@1.0.0'), after);
+  assert.ok(after.includes('"highpkg@2.0.0": false'), after);
+  assert.ok(after.includes('"low2@1.0.0": true'), after);
+
+  const recheck = await runCli(['sync', '--check', '--path', dir, '--no-trust']);
+  assert.strictEqual(recheck.status, 0, recheck.stderr);
+});
+
+test('sync in a mixed bare+pinned pnpm workspace pins only packages with removed version pins', async () => {
+  const dir = writePnpm('pnpmsyncmixed', ['low1@1.0.0', 'low2@1.0.0', 'highpkg@2.0.0']);
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), [
+    'allowBuilds:',
+    '  low1: true',
+    "  'highpkg@1.0.0': true",
+  ].join('\n') + '\n');
+
+  const check = await runCli(['sync', '--check', '--path', dir, '--no-trust']);
+  assert.strictEqual(check.status, 1, check.stderr);
+  const block = JSON.parse(check.stdout.match(/```json\n([\s\S]*?)\n```/)[1]);
+  assert.deepStrictEqual(block, {
+    allowBuilds: {
+      'highpkg@2.0.0': false,
+      low1: true,
+      low2: true,
+    },
+  });
+});
+
+test('sync preserves version pins for scoped packages, || unions, and permissions blocks', async () => {
+  const dir = writePnpm('pnpmsyncscopedperm', ["'@scope/pkg@2.0.0'", 'low2@1.0.0', 'highpkg@2.0.0']);
+  const wsFile = path.join(dir, 'pnpm-workspace.yaml');
+  fs.writeFileSync(wsFile, [
+    'permissions:',
+    "  '@scope/pkg@1.0.0':",
+    '    build: true',
+    "  'low2@0.9.0 || 0.9.1':",
+    '    build: true',
+    "  'highpkg@1.0.0':",
+    '    build: true',
+  ].join('\n') + '\n');
+
+  const check = await runCli(['sync', '--check', '--path', dir, '--no-trust']);
+  assert.strictEqual(check.status, 1, check.stderr);
+  const block = JSON.parse(check.stdout.match(/```json\n([\s\S]*?)\n```/)[1]);
+  assert.deepStrictEqual(block, {
+    permissions: {
+      '@scope/pkg@2.0.0': { build: true },
+      'highpkg@2.0.0': { build: false },
+      'low2@1.0.0': { build: true },
+    },
+  });
+
+  const write = await runCli(['sync', '--write', '--path', dir, '--no-trust']);
+  assert.strictEqual(write.status, 0, write.stderr);
+  const recheck = await runCli(['sync', '--check', '--path', dir, '--no-trust']);
+  assert.strictEqual(recheck.status, 0, recheck.stderr);
 });
