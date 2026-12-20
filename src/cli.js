@@ -47,7 +47,7 @@ const { analyzeSources, sourcesJson, renderSources, rootWarnings, checkSourceCon
 const { mergeNpmrc } = require('./npmrc');
 const { SOURCES } = require('./npm-contract');
 const { managerFor, managerById, COOLDOWN } = require('./pm-contract');
-const { isPnpmSelectorPattern, matchesPnpmSelector, resolvePnpmWorkspaceDecision, selectorMatchesAnyDep } = require('./pnpm-selectors');
+const { isPnpmSelectorPattern, parsePnpmSelector, matchesPnpmSelector, resolvePnpmWorkspaceDecision, selectorMatchesAnyDep } = require('./pnpm-selectors');
 const {
   discoverPackageSkills, readPnpmSkillConfigFromDir, skillPermissionFor,
   evaluateSkillPermissions, formatSkillSummary,
@@ -670,11 +670,18 @@ function reconcilePnpmEntries(existing, pnpmMeta, results, extraDeps, policy) {
   const kept = [], added = [], removed = [], changed = [];
   const patternKeys = new Set();
   const bareKeys = new Set();
+  const versionPinnedKeys = new Set();
+  const removedVersionNames = new Set();
 
   for (const key of Object.keys(existing)) {
-    if (isPnpmSelectorPattern(key)) patternKeys.add(key);
-    else bareKeys.add(key);
+    if (isPnpmSelectorPattern(key)) {
+      patternKeys.add(key);
+      if (parsePnpmSelector(key).kind === 'version') versionPinnedKeys.add(key);
+    } else {
+      bareKeys.add(key);
+    }
   }
+  const allVersionPinned = versionPinnedKeys.size > 0 && bareKeys.size === 0;
 
   for (const key of patternKeys) {
     if (selectorMatchesAnyDep(key, allLockDeps, existing[key])) {
@@ -682,6 +689,7 @@ function reconcilePnpmEntries(existing, pnpmMeta, results, extraDeps, policy) {
       kept.push(key);
     } else {
       removed.push(key);
+      if (versionPinnedKeys.has(key)) removedVersionNames.add(parsePnpmSelector(key).name);
     }
   }
 
@@ -739,16 +747,18 @@ function reconcilePnpmEntries(existing, pnpmMeta, results, extraDeps, policy) {
     }
 
     if (uncovered.length > 0) {
-      if (!anyCovered) {
+      const pinUncovered = anyCovered || allVersionPinned || removedVersionNames.has(name);
+      if (!pinUncovered) {
         const uncovRep = uncovered.find((r) => r.malicious) || uncovered[0];
         next[name] = isAutoApproved(uncovRep, policy);
         added.push({ name, value: next[name], risk: packageRisk(uncovRep), malicious: uncovRep.malicious });
       } else {
         for (const r of uncovered) {
-          const pin = `${r.name}@${r.version}`;
-          if (pin in next) continue;
-          next[pin] = isAutoApproved(r, policy);
-          added.push({ name: pin, value: next[pin], risk: packageRisk(r), malicious: r.malicious });
+          const isRegistry = !r.kind || r.kind === 'registry';
+          const key = r.version && isRegistry ? `${r.name}@${r.version}` : r.name;
+          if (key in next) continue;
+          next[key] = isAutoApproved(r, policy);
+          added.push({ name: key, value: next[key], risk: packageRisk(r), malicious: r.malicious });
         }
       }
     }
