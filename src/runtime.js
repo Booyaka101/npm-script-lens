@@ -128,6 +128,28 @@ function gainedIocs(baseRt, rt) {
   return rt.signals.filter((s) => isIoc(s) && !had.has(signalKey(s)));
 }
 
+// Classify a package's kernel sandbox trace result ({ sandbox, scripts, summary })
+// into a concise runtime-trace finding, or null when nothing risky was observed.
+function sandboxTraceFinding(sandboxTrace) {
+  if (!sandboxTrace || !Array.isArray(sandboxTrace.scripts) || sandboxTrace.scripts.length === 0) return null;
+  const signals = [...new Set(sandboxTrace.scripts.flatMap((s) => s.signals || []))].sort();
+  if (signals.length === 0) return null;
+  const kinds = new Set(signals.map((s) => s.split(':')[0]));
+  const risk = (kinds.has('sandbox-escape') || kinds.has('exec') || (kinds.has('cred') && kinds.has('net')))
+    ? 'HIGH'
+    : (kinds.has('net') || kinds.has('cred'))
+      ? 'MEDIUM'
+      : 'LOW';
+  const blocked = sandboxTrace.scripts.flatMap((s) => (s.trace && s.trace.blocked) || []);
+  return {
+    risk,
+    signals,
+    blocked,
+    sandbox: sandboxTrace.sandbox,
+    summary: sandboxTrace.summary,
+  };
+}
+
 module.exports = {
-  runtimeEntries, runtimeSignals, runtimePayloadFinding, gainedIocs, exportTargets, filesWith, signalKey, RUNTIME_MAX_FILES,
+  runtimeEntries, runtimeSignals, runtimePayloadFinding, gainedIocs, sandboxTraceFinding, exportTargets, filesWith, signalKey, RUNTIME_MAX_FILES,
 };
