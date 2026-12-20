@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.21.0 (2026-12-20)
+
+### Added
+
+- **Linux kernel-enforced install-script sandbox trace (`audit --trace`, `src/sandbox-trace.py`, `src/sandbox-trace.js`):**
+  Opt-in `--trace` mode (with `--trace-timeout <seconds>`) runs each package's lifecycle scripts inside a real Linux kernel sandbox enforced by Landlock LSM (filesystem write confinement to a disposable workdir, TCP network denial at ABI >= 4, IPC scoping at ABI >= 6), seccomp-bpf (architecture verification, `io_uring_setup`/`ptrace`/raw socket denial, active `EACCES` blocking of IPv4/IPv6 `connect`/`bind`/`sendto`/`sendmsg`), unprivileged `CLONE_NEWUSER | CLONE_NEWNET` when permitted, and `inotify`-watched synthetic canary credentials.
+- **Unified JSON capability trace and reporting (`src/runtime.js`, `src/analyzer.js`, `src/reporter.js`):**
+  Validates and merges the schema v1 capability trace (`{ schema, exec, net, cred_read, fs_write, blocked, sandbox }`, shared with `rust-symbol-audit`) into package risk scores, elevates Landlock-blocked filesystem escapes (`sandbox-escape:`) to `HIGH`, renders a `Kernel sandbox trace` Markdown section, and emits SARIF rule `sandbox-trace-behavior`. Fails closed with exit code 2 on non-Linux hosts or unsupported kernels without ever running install scripts unsandboxed.
+
 ## 1.20.1 (2026-12-20)
 
 ### Fixed
