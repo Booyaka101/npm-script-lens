@@ -1,10 +1,100 @@
-# npm-script-lens
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg" />
+  <img alt="npm-script-lens: Inspect install scripts, binding.gyp, and provenance before approving deps across npm, pnpm, yarn, and bun." src=".github/assets/banner-light.svg" width="100%" />
+</picture>
 
-**Know what an install script actually does before you approve it.**
+<p align="center">
+  <a href="#quick-start"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-1-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-1-light.svg" />
+    <img alt="Quick Start" src=".github/assets/btn-1-light.svg" height="34" />
+  </picture></a>&nbsp;&nbsp;<a href="https://github.com/Booyaka101/npm-script-lens/releases/tag/v1.21.1"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg" />
+    <img alt="Release v1.21.1" src=".github/assets/btn-2-light.svg" height="34" />
+  </picture></a>&nbsp;&nbsp;<a href="https://www.npmjs.com/package/npm-script-lens"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-3-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-3-light.svg" />
+    <img alt="npm Package" src=".github/assets/btn-3-light.svg" height="34" />
+  </picture></a>
+</p>
 
-_The install-script-approval tool for **npm · pnpm · yarn · bun**, from your **CLI**, **CI**, **editor**, and **AI agent**._
+<p align="center">
+  <a href="https://github.com/Booyaka101/npm-script-lens/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Booyaka101/npm-script-lens/ci.yml?branch=main&style=flat-square&label=ci&labelColor=181816&color=1f6f4a" /></a>
+  <a href="https://www.npmjs.com/package/npm-script-lens"><img alt="npm version" src="https://img.shields.io/npm/v/npm-script-lens?style=flat-square&label=npm&labelColor=181816&color=c24d2c" /></a>
+  <img alt="Node >= 18" src="https://img.shields.io/badge/node-%3E%3D18-5c5a54?style=flat-square&labelColor=181816" />
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-5c5a54?style=flat-square&labelColor=181816" /></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick Start</a>&nbsp;&middot;&nbsp;<a href="#pipeline">Pipeline</a>&nbsp;&middot;&nbsp;<a href="#install-surface-diff">Install-Surface Diff</a>&nbsp;&middot;&nbsp;<a href="#telemetry">Telemetry</a>&nbsp;&middot;&nbsp;<a href="#commands-at-a-glance">Commands</a>&nbsp;&middot;&nbsp;<a href="#reference">Reference</a>&nbsp;&middot;&nbsp;<a href="#get-it">Get It</a>
+</p>
+
+**Know what an install script actually does before you approve it.** _The install-script-approval tool for **npm · pnpm · yarn · bun**, from your **CLI**, **CI**, **editor**, and **AI agent**._
 
 Since [npm v12 (July 8, 2026)](https://github.blog/changelog/2026-07-08-npm-install-time-security-and-gat-bypass2fa-deprecation/), dependency lifecycle scripts (`preinstall`, `install`, `postinstall`) and implicit `node-gyp` builds **no longer run unless explicitly allowed** via the `allowScripts` field in `package.json`. [git and remote-URL dependencies **no longer resolve at all**](#git-and-remote-dependencies-the-other-two-npm-v12-flips) unless opted in via `allow-git`/`allow-remote`. And npm isn't alone: **pnpm** (`allowBuilds` / `permissions`), **yarn** Berry (`dependenciesMeta.built`), and **bun** (`trustedDependencies`) all made install scripts opt-in too. That leaves every team, on every package manager, staring at a list of package names asking: *which of these are safe to approve?*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/demo-light.svg" />
+  <img alt="npm-script-lens review terminal replay" src=".github/assets/demo-light.svg" width="100%" />
+</picture>
+
+<details>
+<summary><strong>Full captured <code>review</code> terminal screenshot (<code>review-demo.png</code>)</strong></summary>
+
+<p align="center">
+  <img alt="Captured terminal output from npx npm-script-lens review on fixtures/demo" src="review-demo.png" width="760" />
+</p>
+
+</details>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
+
+## Quick Start
+
+```bash
+# Audit your lockfile and fail CI on HIGH-risk or known-malicious install scripts
+npx npm-script-lens audit --path ./my-project --fail-on-high
+
+# Inspect pending allowScripts decisions with the actual script source
+npx npm-script-lens review
+
+# Pre-approve SAFE/LOW packages in your manager's native format
+npx npm-script-lens allow --write
+
+# Compare install scripts, binding.gyp, and provenance across an upgrade
+npx npm-script-lens diff sharp@0.32.6 sharp@0.33.0
+```
+
+| Risk | Meaning |
+|---|---|
+| 🔴 HIGH | spawns processes (`child_process`, `execa`, `node-gyp`, unresolved binaries) **or runs constructed code** (`eval`, `new Function`, `vm`, string-built `require()`, base64/char-code payload decoding) **or reads a credential store and reaches the network** (`~/.npmrc`, `NPM_TOKEN`, `.aws/credentials`, …) |
+| 🟠 MEDIUM | network access (`http(s).get/request`, `fetch`, `axios`/`got`/`node-fetch`/…) without exec |
+| 🟡 LOW | filesystem writes, `process.env` reads, or a credential read with no network access |
+| 🟢 SAFE | none of the above |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
+
+## Pipeline
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/pipeline-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/pipeline-light.svg" />
+  <img alt="npm-script-lens 5-stage analysis pipeline" src=".github/assets/pipeline-light.svg" width="100%" />
+</picture>
+
+<details>
+<summary><strong>Expand detailed 6-step analysis and caching notes</strong></summary>
 
 `npm-script-lens` answers that with evidence, not vibes: the review-report mode the community asked for in [npm/rfcs#897](https://github.com/npm/rfcs/issues/897). For every package in your lockfile (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` (classic and berry), `pnpm-lock.yaml`, or `bun.lock`) it:
 
@@ -15,16 +105,62 @@ Since [npm v12 (July 8, 2026)](https://github.blog/changelog/2026-07-08-npm-inst
 5. scores the behavior and emits a Markdown report plus a **ready-to-paste, version-pinned `allowScripts` block**,
 6. adds context to every risky package: **how it entered your tree** (`via prisma → @prisma/engines`), **whether OSV lists it as malicious** (⛔ hard flag, always denied), and **publisher trust signals** (publish age, weekly downloads, maintainer count, and the [resolved provenance identity](#provenance-an-identity-not-a-checkbox): which repository, workflow, ref and commit the attestation claims built it), so "🔴 HIGH, 74M dl/wk, 10 years old" reads differently from "🔴 HIGH, published 4 days ago, 12 dl/wk".
 
-| Risk | Meaning |
-|---|---|
-| 🔴 HIGH | spawns processes (`child_process`, `execa`, `node-gyp`, unresolved binaries) **or runs constructed code** (`eval`, `new Function`, `vm`, string-built `require()`, base64/char-code payload decoding) **or reads a credential store and reaches the network** (`~/.npmrc`, `NPM_TOKEN`, `.aws/credentials`, …) |
-| 🟠 MEDIUM | network access (`http(s).get/request`, `fetch`, `axios`/`got`/`node-fetch`/…) without exec |
-| 🟡 LOW | filesystem writes, `process.env` reads, or a credential read with no network access |
-| 🟢 SAFE | none of the above |
-
 Results are cached on disk keyed `name@version` + tool version (published tarballs are immutable), so repeat audits are near-instant and fully offline. `--no-cache` opts out; `NPM_SCRIPT_LENS_CACHE_DIR` relocates the cache.
 
+</details>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
+
+## Install-Surface Diff
+
+Two real `diff` outputs (sourced from the examples below): an install script and `binding.gyp` check between versions, and the `publish` workflow patch for moving off long-lived npm tokens before January 2027.
+
+```diff
+# sharp@0.32.6 -> sharp@0.33.0 (REMOVED: implicit node-gyp rebuild)
+- (node install/libvips && node install/dll-copy && prebuild-install) || ...
++ node install/check
+
+# .github/workflows/release.yml:15 (switch to OIDC trusted publishing)
++ permissions:
++   id-token: write
+- env:
+-   NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
+
+## Telemetry
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/metrics-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/metrics-light.svg" />
+  <img alt="npm-script-lens measured telemetry" src=".github/assets/metrics-light.svg" width="100%" />
+</picture>
+
+Numbers reflect measured runs documented in this README (`fixtures/demo` with 39 locked packages in ~5s, the 746-package web3 tree with 22,570 JS files scanned under `--runtime` in 20s returning 0 HIGH and 12 MEDIUM) and `package.json` (`engines.node >= 18`, 5 runtime dependencies). Live npm weekly downloads and the latest GitHub release tag refresh automatically via [`.github/workflows/readme-telemetry.yml`](.github/workflows/readme-telemetry.yml).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
+
+## Reference
+
+Detailed command guides, threat teardowns, and package-manager notes are folded below. The command overview, exit codes, comparison table, and links stay expanded at the end.
+
 ## CLI
+
+<details>
+<summary><strong>Expand full CLI flags and --diff / --since examples</strong></summary>
 
 ```bash
 npx npm-script-lens audit --path ./my-project --fail-on-high
@@ -68,7 +204,12 @@ npx npm-script-lens audit --diff /tmp/base-lock.json --fail-on-high
 
 In diff mode, a package that was already in the tree but changed version is compared against the base version's analysis: `**⚠️ gained vs 1.2.0:** net: fetch()` is the fingerprint of a hijacked release (event-stream, the 2025 Shai-Hulud wave); `no new capabilities vs 1.2.0` is a boring upgrade.
 
+</details>
+
 ## The gyp lens: what is actually inside `binding.gyp`?
+
+<details>
+<summary><strong>Expand binding.gyp execution channels and real output</strong></summary>
 
 `npm-script-lens` is the only install-script allowlist/approval tool that reads
 **inside** `binding.gyp` and `.gypi`, and the only one that **diffs them
@@ -127,7 +268,12 @@ install time is a shell command), appear in `--sarif` under the rule
 > packages may now show a new `gyp` capability, the tool sees something it
 > previously could not. Re-baseline once with `manifest --write` and commit it.
 
+</details>
+
 ## RUNTIME_BOOTSTRAP: installing a different runtime to step outside the model
+
+<details>
+<summary><strong>Expand RUNTIME_BOOTSTRAP detection details and CI gates</strong></summary>
 
 Approval tooling models a **Node** payload. It reads the JavaScript that
 `preinstall` runs, follows its `require()` chain, and scores what it does. That
@@ -189,7 +335,12 @@ ordinary patch bump:
 `--json` (`results[].runtimeBootstrap`) and SARIF (rule `runtime-bootstrap`,
 level error) alongside every other finding.
 
+</details>
+
 ## Payloads without install scripts
+
+<details>
+<summary><strong>Expand --runtime analysis, fixtures/runtime output, and limits</strong></summary>
 
 Everything above reads what runs at install time. In September 2026 the btree
 campaign ([Checkmarx](https://checkmarx.com/zero-post/npm-btree-malware-campaign-affects-millions-of-downloads-no-need-for-install-script/))
@@ -291,7 +442,12 @@ output says `partial` (date-fns, with 1,480 exports targets, reaches it), and
 anything beyond it is unread. A declared entry point that is not in the
 tarball is reported with the reason, not fatal.
 
+</details>
+
 ## Kernel sandbox trace (`--trace`)
+
+<details>
+<summary><strong>Expand Landlock, seccomp-bpf, and fail-closed sandbox details</strong></summary>
 
 Static AST analysis cannot resolve runtime-decoded URLs, native `.node` addons, or multi-stage shell scripts. Opt-in `audit --trace` executes each package's install scripts inside a real Linux kernel sandbox (`src/sandbox-trace.py`) enforced by:
 
@@ -309,7 +465,12 @@ Each traced script emits the unified JSON capability trace (`{ schema, exec, net
 
 **Fail-closed behavior:** `--trace` never falls back to Node `vm`, passive `strace`, or unsandboxed execution. On macOS, Windows, or Linux kernels without Landlock and seccomp-bpf, `audit --trace` exits with code 2 before running any install script.
 
+</details>
+
 ## diff: what did an upgrade change in the install scripts?
+
+<details>
+<summary><strong>Expand script, binding.gyp, endpoint, and provenance diff details</strong></summary>
 
 Before you bump a pin, see exactly which install-time behavior a new version adds or changes, the surface npm v12 will ask you to re-approve. `diff` compares the `preinstall`/`install`/`postinstall` scripts (and the implicit `node-gyp rebuild` that ships with a root `binding.gyp`) between two versions, straight from the registry:
 
@@ -372,7 +533,12 @@ identity of both sides.
 
 Exit `0` when everything is unchanged; exit `1` the moment any script is **added or modified** or the **provenance identity changed**, so a Renovate/Dependabot CI step can fail the moment an upgrade grows its install-time surface. (A pure removal stays exit `0`.)
 
+</details>
+
 ## git and remote dependencies: the other two npm v12 flips
+
+<details>
+<summary><strong>Expand sources command, .npmrc output, and check modes</strong></summary>
 
 npm v12 doesn't just gate install *scripts*, it also stops resolving **git
 dependencies** (`github:user/repo`, `git+ssh://…`) and **remote tarball URLs**
@@ -425,7 +591,12 @@ root-level git deps were wrongly rejected): prefer `all` there. The `.npmrc`
 emitter is npm-only; for yarn/pnpm/bun lockfiles the dependency report still
 works, the write is skipped with a note.
 
+</details>
+
 ## cooldown: don't be the first to install a version
+
+<details>
+<summary><strong>Expand --cooldown flags, output, and cache behavior</strong></summary>
 
 Every other check here asks *what does this package do?*. Cooldown asks only
 *how old is this version?*
@@ -471,7 +642,12 @@ Notes:
   `--cooldown` fetches publish dates for **every** locked package, not just the
   ones with install scripts. That is more registry traffic than a plain audit.
 
+</details>
+
 ## cooldown config: your package manager has one too, in a different unit
+
+<details>
+<summary><strong>Expand manager unit matrix, exclude keys, and Yarn version notes</strong></summary>
 
 `--cooldown` above is a CI gate. It reads the lockfile and fails the build.
 It says nothing about the cooldown a contributor's own `pnpm install` applies,
@@ -502,7 +678,7 @@ A pnpm project with `minimumReleaseAge: 3` and a CI job running
 
 ```
 $ npm-script-lens cooldown --check
-cooldown config — pnpm (pnpm-workspace.yaml)
+cooldown config - pnpm (pnpm-workspace.yaml)
   UNIT-SUSPECT  minimumReleaseAge: 3  → 3 minutes (pnpm counts MINUTES), not 3 days
                 pnpm's own default is 1440 (1 day); 3 gates essentially nothing
   DRIFT         configured 0.05h < enforced 72h (--cooldown in .github/workflows/ci.yml)
@@ -599,7 +775,12 @@ visible to it, so pass `--cooldown <hours>` in that case. And this reads
 committed config only, never your global `~/.npmrc`: the point is what everyone
 who clones the repo gets.
 
+</details>
+
 ## Provenance: an identity, not a checkbox
+
+<details>
+<summary><strong>Expand SLSA attestation identity details, scope, and prior art</strong></summary>
 
 The malicious `keyv@6.0.0` of 2026-08-04 carried a **valid** npm attestation
 naming GitHub Actions as its trusted publisher.
@@ -687,7 +868,12 @@ live mismatch is almost always a repo rename or transfer since publish, not an
 attack. Monorepo subpaths never count as drift. `doctor` reports whether the
 attestation endpoint answered.
 
+</details>
+
 ## trust: the downgrade a stolen token cannot avoid
+
+<details>
+<summary><strong>Expand trust downgrade ladder, policy config, and real axios output</strong></summary>
 
 The March 2026 axios compromise had a tell that no behavioral scan needed: the
 attacker had the maintainer's npm token but not the maintainer's CI, so where
@@ -769,7 +955,12 @@ also cannot catch an attacker who compromises the CI itself and publishes
 *with* provenance, the ChainDrop shape; `--cooldown` and the identity diff are
 the tools for that half.
 
+</details>
+
 ## publish: will your release workflow survive January 2027?
+
+<details>
+<summary><strong>Expand publish classification, version floors, and release gates</strong></summary>
 
 The other side of the same coin: npm-script-lens guards the *install* side of
 your workflows; `publish` guards the *publish* side. The [GitHub changelog of
@@ -959,7 +1150,12 @@ is attribute a trigger and a human approval gate to a *resolved npm publish
 path*, through composite actions and reusable workflows, with a
 registry-precedent fix ladder. That attribution is this release.
 
+</details>
+
 ## hooks: what runs when the folder is *opened*?
+
+<details>
+<summary><strong>Expand VS Code tasks.json and Claude Code hooks scanning</strong></summary>
 
 npm-script-lens covers three moments where code runs without you asking:
 install time (`audit`/`allow`), resolution time (`sources`), publish time
@@ -1037,7 +1233,12 @@ literal, never resolved. `.claude/settings.local.json` is out of scope, it
 is machine-local and gitignored, so it neither ships in a tarball nor arrives
 with a clone.
 
+</details>
+
 ## review: see what you're approving, not just its name
+
+<details>
+<summary><strong>Expand review output, dry-run integration, and SKILL.md inspection</strong></summary>
 
 npm v12's own pending list stops at the script *command*:
 
@@ -1074,7 +1275,12 @@ The pending set comes from your own npm when it can answer: with npm ≥ 12, `re
 
 For dependencies shipping agent skills (`skills/<name>/SKILL.md`, up to 3 levels deep per pnpm 12.18+), `review` also extracts each skill's frontmatter, flags shell execution, external URLs, credential references, and prompt-override patterns, and reports the effective `permissions.<pkg>.skills` and `skills.dirs: []` status in both terminal and `--json` output.
 
+</details>
+
 ## allow: pre-approve the safe packages, hold the risky ones, in any package manager
+
+<details>
+<summary><strong>Expand native allowlist formats and allow --ci-check guard</strong></summary>
 
 `allow` runs the scan and splits every package that has install-time scripts into two buckets, the ones behavioral analysis found harmless (SAFE/LOW) go straight into the allowlist; everything that spawns processes, reaches the network, is known-malicious, or couldn't be fetched (MEDIUM/HIGH) is held back in a `_review` list for a human. It emits the block in **your package manager's native format**, auto-detected from the lockfile, on stdout, with a one-line summary on stderr:
 
@@ -1118,7 +1324,12 @@ npx npm-script-lens allow --ci-check
 
 Any one of those conditions being false, npm < 12, an existing `allowScripts` block, or no `npm install` in CI, passes with a one-line reason. To fix a failing check, run `allow --write`: it writes the auto-approved entries and leaves the `_review` packages out (writing them would be deciding for you, so they stay pending until a human looks).
 
+</details>
+
 ## Governance policy
+
+<details>
+<summary><strong>Expand script-lens.policy.json schema, waivers, and expectProvenance</strong></summary>
 
 By default `allow`/`review`/`sync` auto-approve SAFE/LOW behavioral risk. A `script-lens.policy.json` in the project root (or `--policy <file>`) turns that fixed heuristic into a team decision:
 
@@ -1158,7 +1369,12 @@ does not match its pin, or whose identity cannot be resolved, is **never
 auto-approved**, with the reason naming both the expected and the actual
 identity. Packages without a pin are unaffected.
 
+</details>
+
 ## Keeping the allowlist alive, in any package manager
+
+<details>
+<summary><strong>Expand sync, pnpm permissions/allowBuilds details, and YAML bounds</strong></summary>
 
 Version-pinned npm entries are silently invalidated by every dependency bump; name-keyed managers (pnpm/yarn/bun) drift as packages come and go. `sync` reconciles your manager's native allowlist with the lockfile, auto-detected and written in the right format:
 
@@ -1315,7 +1531,12 @@ The best first rollout is one dependency-update PR: add the pre-install
 `sync --manager pnpm --check` step, review its proposal, and commit the explicit
 configuration repair alongside the lockfile update.
 
+</details>
+
 ## One-command adoption
+
+<details>
+<summary><strong>Expand init scaffolding and pre-commit setup</strong></summary>
 
 ```bash
 npx npm-script-lens init             # scaffold script-lens.policy.json + a CI workflow
@@ -1323,7 +1544,12 @@ npx npm-script-lens init             # scaffold script-lens.policy.json + a CI w
 
 `init` writes a starter policy and a ready-to-commit GitHub Action (audit + `allow --ci-check` gate), skipping anything that already exists (`--force` to overwrite). Add `--auto-fix` for a Renovate/Dependabot bot workflow, or `--hook` to install a git pre-commit hook that runs `sync --check`. Prefer the [pre-commit framework](https://pre-commit.com)? This repo ships a [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml).
 
+</details>
+
 ## npm v12 approve-scripts bug check
+
+<details>
+<summary><strong>Expand npm/cli#9562 and #9463 checks and Action integration</strong></summary>
 
 npm v12's own tooling has two known bugs that leave teams with a green `approve-scripts` run and a red `npm ci`:
 
@@ -1340,7 +1566,12 @@ The first check reads `optional` + `hasInstallScript` from your `package-lock.js
 
 In the [GitHub Action](#github-action) this runs as a separate step controlled by `check-v12-gaps` (default `auto`: runs only when the runner's npm is v12+). It writes to the job summary, emits `::warning` annotations, and merges its findings into the SARIF file from the main audit step so code scanning shows them too.
 
+</details>
+
 ## Committed audit manifest
+
+<details>
+<summary><strong>Expand manifest --write / --check schema and rationale</strong></summary>
 
 The strongest review signal is a diff a human already reads: the PR diff itself. `manifest` writes a **stable, minimal receipt of install-time behavior**, sorted `name@version` → capability kinds, that you commit next to your lockfile. When a dependency change alters what install scripts *can do*, the git diff of that file **is** the approval-surface change, reviewable with zero tooling:
 
@@ -1361,7 +1592,12 @@ npx npm-script-lens manifest --check     # CI: exit 1 if behavior drifted from t
 
 It records *behavior only*, no download counts, publish age, or OSV status, so the file changes when a package's capabilities change, not when its popularity does (live malware/trust checks stay in `audit`). A bump in the `version` field means the detector itself changed and results are worth re-reviewing. In the Action, set `manifest-check: 'true'` to fail PRs that leave the manifest stale, with the drift written to the job summary. _(Requested by [@raju_dandigam](https://dev.to/booyaka101/npm-v12-stopped-running-install-scripts-which-ones-do-you-approve-a-real-audit-walkthrough-b1l#comments), thanks!)_
 
+</details>
+
 ## MCP server (for AI agents)
+
+<details>
+<summary><strong>Expand MCP stdio config and fixtures/demo highlights</strong></summary>
 
 ```bash
 npx npm-script-lens mcp
@@ -1380,7 +1616,7 @@ Real output for a project depending on `sharp`, `prisma`, `core-js`, `chalk` (39
 | `sharp@0.33.5` <br>_1.9y old · 74M dl/wk · 1 maintainer_ | install | 🔴 HIGH | `exec: node-gyp rebuild --directory=src` · `exec: require('child_process')` … |
 | `@prisma/engines@5.22.0` <br>_via prisma · 15M dl/wk · provenance ✓ github.com/prisma/prisma .github/workflows/release-latest.yml@refs/heads/main 718358a_ | postinstall | 🔴 HIGH | `net: require('@prisma/fetch-engine')` · `exec: require('execa')` · `fs: writeFileSync` … |
 | `core-js@3.38.1` | postinstall | 🟡 LOW | `fs: fs.writeFileSync` · `env: process.env` |
-| `chalk@5.3.0` | — | 🟢 SAFE | no lifecycle scripts |
+| `chalk@5.3.0` | - | 🟢 SAFE | no lifecycle scripts |
 
 ```json
 {
@@ -1393,7 +1629,12 @@ Real output for a project depending on `sharp`, `prisma`, `core-js`, `chalk` (39
 }
 ```
 
+</details>
+
 ## GitHub Action
+
+<details>
+<summary><strong>Expand workflow YAML, optional inputs, and SARIF upload</strong></summary>
 
 ```yaml
 name: audit-install-scripts
@@ -1426,7 +1667,12 @@ Optional inputs: `diff-base` (audit only packages added/upgraded vs a base lockf
           sarif_file: lens.sarif
 ```
 
+</details>
+
 ## Run from source
+
+<details>
+<summary><strong>Expand local install, test suite, and API notes</strong></summary>
 
 ```bash
 npm install --ignore-scripts
@@ -1438,7 +1684,12 @@ npm test        # analyzer/lockfile/reporter units, offline mock-registry tests,
 
 Node.js ≥ 18 (uses global `fetch`). No paid APIs: the public npm registry, plus the free OSV.dev and npm downloads APIs for trust enrichment (`--no-trust` or `--offline` to skip).
 
+</details>
+
 ## Staying current with npm
+
+<details>
+<summary><strong>Expand doctor contract probe and npm-compat canary</strong></summary>
 
 This tool's value is coupled to npm's own behavior: the `allowScripts` field, the `unreviewedScripts` shape in `npm install --dry-run --json`, the approve-scripts commands. Those will drift across npm releases, so npm-script-lens is built to notice when they do rather than fail silently:
 
@@ -1453,6 +1704,8 @@ npx npm-script-lens doctor --json   # machine-readable, for scripts/CI
 - `review` **warns loudly and falls back** instead of silently trusting an unfamiliar npm answer as "nothing pending".
 - A scheduled **npm-compat canary** (`.github/workflows/npm-compat.yml`) drives the *real* npm across `12`/`latest`/`next` on a matrix and goes red on drift, the tripwire the unit tests (which use stub npms) can't be.
 - The two npm-v12 approve-scripts bug detectors are **version-aware**: the report says which npm it checked and links each bug's upstream status, so a detector can't quietly outlive the bug it was written for.
+
+</details>
 
 ## Exit codes
 
@@ -1496,11 +1749,16 @@ The combination, **behavioral evidence** for the decision, in **every manager's*
 
 ## Honest limitations
 
+<details>
+<summary><strong>Expand static analysis scope, helper resolution, and runtime caps</strong></summary>
+
 - **Static capability detection, not proof of malice.** A HIGH score means "this script *can* spawn processes", exactly the question to answer before approving, but plenty of HIGH packages (native builds) are legitimate. The lens gives evidence; you make the call. Only sandboxed execution could say more, and running untrusted install scripts to observe them is deliberately out of scope.
 - Scripts invoking **binaries from other packages** (`husky install`, `patch-package`) are resolved when a lockfile package with the same name owns the bin: that package's actual bin script is fetched, analyzed, and the row is **re-scored on real evidence** (`bin: husky install → husky@9.1.7` + what the script actually does). Bins with no same-name owner in the lockfile stay conservatively HIGH as `exec: … (unresolved binary)`.
 - **Helper dependencies**: capability hidden inside helpers is caught via a curated list (`axios`, `got`, `undici`, `@prisma/fetch-engine`, …) plus `--deep`, which follows bare `require()`s from install-script code into the matching lockfile package's entry file (one level). A helper outside the lockfile, or loaded indirectly, can still slip a tier.
 - **Obfuscation**: `eval`/`new Function`/`vm` and string-built `require()`s score HIGH, and base64/char-code **literal** payloads are **decoded and re-analyzed**, so the report shows what the hidden code actually does, not just that it hides. A specifier built only from literals is folded back to the module it names, whether it is concatenated, held in a `const`, joined from an array, reversed, or decoded from hex, base64 or char codes, so `require(['child','process'].join('_'))` reports `exec: require('child_process')` as well as the obfuscation. `eval` reached as `globalThis['eval']` or `(0, eval)` counts as `eval`. Payloads assembled only at runtime (downloaded, decrypted, env-derived, built in a loop) remain opaque: flagged, not decoded. Plain variable indirection that cannot be resolved (`require(someVar)`) is deliberately not flagged, it's ubiquitous in bundler output.
 - **Runtime code is only read with `--runtime`**, and only the first 200 files reached from `main`/`exports`/`bin`, `main` first. Files over 2 MB are not read and are named when they are an entry point. A local variable that is assigned twice, or shadowed by a parameter, is not followed into a spawn, so minified code that reuses short names can hide an `exec-local`. Endpoints encoded by an obfuscator or built at runtime are not seen, only the loader and the obfuscator's prelude are. See [Payloads without install scripts](#payloads-without-install-scripts).
+
+</details>
 
 ## Get it
 
