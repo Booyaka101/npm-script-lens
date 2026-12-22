@@ -1,0 +1,89 @@
+{
+  "title": "npm-script-lens",
+  "repo_slug": "npm-script-lens",
+  "category": "SUPPLY CHAIN / SECURITY",
+  "meta_right": "v1.21.1 · NODE >= 18 · MIT",
+  "tagline": "Inspect install scripts, binding.gyp, and provenance before approving deps across npm, pnpm, yarn, and bun.",
+  "schematic": "radar",
+  "status": "ok",
+  "metrics": [
+    ["LOCKFILES", "npm/pnpm/yarn/bun"],
+    ["CLI SURFACE", "14 commands + MCP"],
+    ["RUNTIME", "Node >= 18, 5 deps"],
+    ["NPM DOWNLOADS", "1,011 / wk"]
+  ],
+  "buttons": [
+    {"label": "QUICK START", "primary": true},
+    {"label": "RELEASE v1.21.1"},
+    {"label": "NPM PACKAGE"}
+  ],
+  "pipeline": [
+    {
+      "title": "Lockfile Parse",
+      "lines": ["npm, pnpm, yarn, bun", "root + transitive deps"]
+    },
+    {
+      "title": "Tarball Stream",
+      "lines": ["tar-stream in memory", "skip unscripted pkgs"]
+    },
+    {
+      "title": "Static & Gyp",
+      "lines": ["acorn AST + require", "binding.gyp + runtime"],
+      "accent": true
+    },
+    {
+      "title": "Trust & OSV",
+      "lines": ["OSV MAL-* + age/dl", "SLSA provenance ID"]
+    },
+    {
+      "title": "Report & Gate",
+      "lines": ["allowScripts / policy", "MD, JSON, SARIF, HTML"]
+    }
+  ],
+  "telemetry_chart": {
+    "subtitle": "MEASURED RUNS & SPEC LIMITS",
+    "rows": [
+      {
+        "label": "demo lockfile audit",
+        "pct": 0.25,
+        "value": "39 pkgs · ~5s",
+        "tone": "forest"
+      },
+      {
+        "label": "web3 --runtime scan",
+        "pct": 1.0,
+        "value": "746 pkgs · 20s",
+        "tone": "accent"
+      },
+      {
+        "label": "web3 HIGH findings",
+        "pct": 0.05,
+        "value": "0 HIGH (12 MEDIUM)",
+        "tone": "forest"
+      },
+      {
+        "label": "runtime deps (npm)",
+        "pct": 0.20,
+        "value": "5 deps · Node >= 18",
+        "tone": "neutral"
+      }
+    ]
+  },
+  "demo": {
+    "title": "npm-script-lens · bash",
+    "lines": [
+      {"kind": "cmd", "text": "npx npm-script-lens review"},
+      {"kind": "dim", "text": "4 package(s) need an allowScripts decision:"},
+      {"kind": "accent", "text": "sharp@0.33.5  [HIGH]  install: node install/check (1.9y, 75M dl/wk, no provenance)"},
+      {"kind": "out", "text": "  exec: node-gyp rebuild --directory=src  |  require('child_process')"},
+      {"kind": "accent", "text": "@prisma/engines@5.22.0  [HIGH]  via prisma  provenance: prisma/prisma release-latest.yml"},
+      {"kind": "ok", "text": "core-js@3.38.1  [LOW]  fs.writeFileSync, process.env  -> allowScripts: true"},
+      {"kind": "ok", "text": "Run with --output-allowscripts to write version-pinned decisions into package.json"}
+    ]
+  },
+  "telemetry": {
+    "github_release": true,
+    "npm": "npm-script-lens",
+    "downloads_metric_index": 3
+  }
+}
