@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.1 (2026-12-22)
+
+### Fixed
+
+- **Conservative imported-module reachability for lifecycle scripts (`src/analyzer.js`):**
+  `analyzeCommand` now runs `walkFiles(..., { reachability: true })`, tracking which exports of relative `require()` / `import` modules reachable code actually accesses instead of attributing every uncalled helper in an imported utility file to the install script. On `oracledb@26.1.0`, `package/install.js` no longer inherits `obf: Buffer.from(…, 'base64') decode` from the uncalled `isTokenExpired()` helper in `lib/util.js:515` (`HIGH` -> `SAFE`). Top-level code, IIFEs, helpers invoked at module load time (such as `nodent-runtime@3.2.1`'s `processIncludes()` -> `new Function()`), accessed exports and their transitive helpers, and all ambiguous/dynamic export or import patterns (`require('./x')()`, dynamic `u[k]`, default CJS imports, `export *`, `Object.assign(exports, ...)`, computed `exports[k]`, spread in `module.exports`) remain fully flagged.
+
 ## 1.21.0 (2026-12-20)
 
 ### Added

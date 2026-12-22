@@ -358,11 +358,161 @@ function rotatesStringArray(loop) {
   return rotate && parse;
 }
 
+// Statically tell whether an Identifier node is evaluated as a value reference
+// (as opposed to a binding name, non-computed property key, or member prop).
+function isValueRef(node, parent) {
+  if (!parent) return true;
+  if (parent.type === 'MemberExpression' && parent.property === node && !parent.computed) return false;
+  if (parent.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand) return false;
+  if (parent.type === 'MethodDefinition' && parent.key === node && !parent.computed) return false;
+  if ((parent.type === 'FunctionDeclaration' || parent.type === 'FunctionExpression' ||
+       parent.type === 'ClassDeclaration' || parent.type === 'ClassExpression') && parent.id === node) return false;
+  if (parent.type === 'VariableDeclarator' && parent.id === node) return false;
+  if (parent.type === 'ExportSpecifier' && parent.exported === node && parent.local !== node) return false;
+  if (parent.type === 'ImportSpecifier' || parent.type === 'ImportDefaultSpecifier' || parent.type === 'ImportNamespaceSpecifier') return false;
+  if (parent.type === 'LabeledStatement' && parent.label === node) return false;
+  if ((parent.type === 'BreakStatement' || parent.type === 'ContinueStatement') && parent.label === node) return false;
+  return true;
+}
+
+const isFnNode = (n) => n && (n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression');
+const isExportsObj = (n) => (n.type === 'Identifier' && n.name === 'exports') ||
+  (n.type === 'MemberExpression' && !n.computed && n.object.type === 'Identifier' &&
+   n.object.name === 'module' && n.property.name === 'exports');
+
+const staticKey = (node) => {
+  if (!node) return null;
+  if (node.type === 'Identifier') return node.name;
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
+  return null;
+};
+
+// Build a conservative reachability plan for an imported module: top-level code
+// always runs; non-IIFE top-level function definitions and simple
+// module.exports object properties are deferred until referenced by top-level
+// code or requested by `exportNames`. Returns null on any dynamic export shape
+// so the caller falls back to scanning the whole file.
+function buildReachabilityPlan(ast, exportNames) {
+  const deferred = new Set();
+  const deferredProps = new Set();
+  const byName = new Map();
+  const byExport = new Map();
+  const addMap = (map, key, node) => {
+    let list = map.get(key);
+    if (!list) { list = []; map.set(key, list); }
+    list.push(node);
+  };
+  let bail = false;
+  const deferFn = (name, fn) => {
+    deferred.add(fn);
+    if (name) addMap(byName, name, fn);
+  };
+  const registerExportsObject = (obj) => {
+    for (const prop of obj.properties) {
+      if (prop.type !== 'Property' || prop.computed || prop.kind !== 'init') { bail = true; return; }
+      const key = staticKey(prop.key);
+      if (key === null) { bail = true; return; }
+      if (isFnNode(prop.value)) {
+        if (!exportNames.has(key)) { deferred.add(prop.value); addMap(byExport, key, prop.value); deferredProps.add(prop); }
+      } else if (prop.value.type === 'Identifier') {
+        if (!exportNames.has(key)) { addMap(byExport, key, prop.value); deferredProps.add(prop); }
+      }
+    }
+  };
+  const handleTopStmt = (stmt) => {
+    if (stmt.type === 'FunctionDeclaration' && stmt.id) {
+      deferFn(stmt.id.name, stmt);
+    } else if (stmt.type === 'VariableDeclaration') {
+      for (const d of stmt.declarations) {
+        if (d.id.type === 'Identifier' && isFnNode(d.init)) deferFn(d.id.name, d.init);
+      }
+    } else if (stmt.type === 'ExpressionStatement' && stmt.expression.type === 'AssignmentExpression') {
+      const { left, right } = stmt.expression;
+      if (isExportsObj(left)) {
+        if (right.type === 'ObjectExpression') registerExportsObject(right);
+        else bail = true;
+      } else if (left.type === 'MemberExpression' && isExportsObj(left.object)) {
+        if (left.computed) { bail = true; return; }
+        const key = staticKey(left.property);
+        if (key && isFnNode(right) && !exportNames.has(key)) {
+          deferred.add(right);
+          addMap(byExport, key, right);
+        }
+      }
+    } else if (stmt.type === 'ExportNamedDeclaration') {
+      if (stmt.source) return;
+      if (stmt.declaration) {
+        const d = stmt.declaration;
+        if (d.type === 'FunctionDeclaration' && d.id) {
+          deferFn(d.id.name, d);
+          if (exportNames.has(d.id.name)) addMap(byExport, d.id.name, d);
+        } else if (d.type === 'VariableDeclaration') {
+          for (const dec of d.declarations) {
+            if (dec.id.type === 'Identifier' && isFnNode(dec.init)) {
+              deferFn(dec.id.name, dec.init);
+              if (exportNames.has(dec.id.name)) addMap(byExport, dec.id.name, dec.init);
+            }
+          }
+        }
+      }
+      for (const sp of stmt.specifiers || []) {
+        const exp = staticKey(sp.exported);
+        if (exp && exportNames.has(exp) && sp.local) addMap(byExport, exp, sp.local);
+      }
+    } else if (stmt.type === 'ExportDefaultDeclaration') {
+      if (isFnNode(stmt.declaration) && !exportNames.has('default')) {
+        deferred.add(stmt.declaration);
+        addMap(byExport, 'default', stmt.declaration);
+      }
+    }
+  };
+  for (const stmt of ast.body || []) {
+    handleTopStmt(stmt);
+    if (bail) return null;
+  }
+  // Any Object.assign(exports, ...) or similar mutation at top level bails out.
+  walk.full(ast, (n) => {
+    if (bail || n.type !== 'CallExpression') return;
+    const c = n.callee;
+    if (c.type === 'MemberExpression' && c.object.type === 'Identifier' && c.object.name === 'Object' &&
+        ['assign', 'defineProperties'].includes(propName(c)) && n.arguments[0] && isExportsObj(n.arguments[0])) {
+      bail = true;
+    }
+  }, walk.make({
+    FunctionDeclaration() {}, FunctionExpression() {}, ArrowFunctionExpression() {},
+  }, walk.base));
+  if (bail) return null;
+  // Seed nodes explicitly requested via exportNames.
+  const queue = [];
+  for (const name of exportNames) {
+    for (const target of byExport.get(name) || []) {
+      if (isFnNode(target) && deferred.delete(target)) queue.push(target);
+      else if (target.type === 'Identifier') {
+        for (const fn of byName.get(target.name) || []) {
+          if (deferred.delete(fn)) queue.push(fn);
+        }
+      }
+    }
+  }
+  return { deferred, deferredProps, byName, queue };
+}
+
+const mergeDemand = (map, spec, full, names) => {
+  let d = map.get(spec);
+  if (!d) { d = { full: false, names: new Set() }; map.set(spec, d); }
+  if (full) d.full = true;
+  if (names) for (const n of names) d.names.add(n);
+};
+
 // Statically walk one JS file from the tarball, collecting behavior signals
 // and the relative modules it pulls in (require/import/path.join(__dirname..)).
 // depth guards decoded-payload recursion (base64 inside base64). `where`
 // ({ files, from }) lets exec-local resolve a literal path in the tarball.
-function analyzeJs(source, signals, follow, depth = 0, where = null) {
+// When `moduleDemand` ({ full: false, names }) is passed for an imported module,
+// only top-level code and transitively referenced/exported functions are walked.
+// When `importDemand` (Map) is passed, records which exports of each relative
+// specifier reachable code accesses so walkFiles can narrow helper scans.
+function analyzeJs(source, signals, follow, depth = 0, where = null, { moduleDemand = null, importDemand = null } = {}) {
   if (depth > 2) return;
   const boots = new Map();
   const spawnRuns = [];
@@ -378,14 +528,16 @@ function analyzeJs(source, signals, follow, depth = 0, where = null) {
   const foldParent = new Map();
   const execCalls = [];
   const lateSpecs = [];
-  // A string literal handed to an exec call that names a JS/TS source is an
-  // entry point like any other: ChainDrop's stage 2 was spawned under the
-  // downloaded bun, never require()d, so the specifier walk alone missed it.
+  const nsAliases = new Map(); // local identifier -> relative spec (null if shadowed/ambiguous)
+  const recordRel = (spec, full, names) => {
+    if (importDemand && /^\.\.?\//.test(spec) && !spec.endsWith('.json')) mergeDemand(importDemand, spec, full, names);
+  };
   const followSpawnFiles = (text) => {
     for (const tok of String(text).split(/\s+/)) {
       const t = tok.replace(/^['"]|['"]$/g, '').replace(/^\.?\//, '');
       if (!/\.(?:js|cjs|mjs|ts|mts|cts)$/i.test(t)) continue;
       follow.add(`./${t}`);
+      recordRel(`./${t}`, true);
       if (!spawnRuns.includes(t)) spawnRuns.push(t);
     }
   };
@@ -400,18 +552,96 @@ function analyzeJs(source, signals, follow, depth = 0, where = null) {
     }
   };
   const decodeAndAnalyze = (text) => {
-    if (looksLikeJs(text)) analyzeJs(text, signals, follow, depth + 1, where);
+    if (looksLikeJs(text)) analyzeJs(text, signals, follow, depth + 1, where, { importDemand });
   };
   let ast;
   try { ast = loose.parse(source, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true }); } catch { return; }
-  walk.full(ast, (node) => {
+  const plan = moduleDemand && !moduleDemand.full ? buildReachabilityPlan(ast, moduleDemand.names) : null;
+  const markName = (name) => {
+    if (!plan) return;
+    for (const fn of plan.byName.get(name) || []) {
+      if (plan.deferred.delete(fn)) plan.queue.push(fn);
+    }
+  };
+  const trackAliasBind = (name, spec) => {
+    if (!importDemand) return;
+    const prev = nsAliases.get(name);
+    if (prev && prev !== spec) { recordRel(prev, true); recordRel(spec, true); nsAliases.set(name, null); }
+    else if (prev === null) recordRel(spec, true);
+    else nsAliases.set(name, spec);
+  };
+  const shadowAlias = (id) => {
+    if (!importDemand || !id || id.type !== 'Identifier') return;
+    if (nsAliases.has(id.name)) {
+      const s = nsAliases.get(id.name);
+      if (s) recordRel(s, true);
+      nsAliases.set(id.name, null);
+    }
+  };
+  const recordPatternDemand = (pattern, spec) => {
+    if (pattern.type === 'Identifier') {
+      trackAliasBind(pattern.name, spec);
+      recordRel(spec, false, null);
+    } else if (pattern.type === 'ObjectPattern') {
+      const names = [];
+      let full = false;
+      for (const p of pattern.properties) {
+        if (p.type !== 'Property' || p.computed) { full = true; break; }
+        const k = staticKey(p.key);
+        if (k === null) { full = true; break; }
+        names.push(k);
+      }
+      recordRel(spec, full, full ? null : names);
+    } else {
+      recordRel(spec, true);
+    }
+  };
+  const visit = (node, _st, ancestors) => {
+    const parent = ancestors ? ancestors[ancestors.length - 2] : null;
+    if (plan && node.type === 'Identifier' && isValueRef(node, parent)) markName(node.name);
+    if (importDemand && node.type === 'Identifier' && isValueRef(node, parent) && nsAliases.get(node.name)) {
+      const spec = nsAliases.get(node.name);
+      if (parent && parent.type === 'MemberExpression' && parent.object === node) {
+        const k = propName(parent);
+        if (k !== null) recordRel(spec, false, [k]);
+        else recordRel(spec, true);
+      } else {
+        recordRel(spec, true);
+      }
+    }
     if ((node.type === 'ImportDeclaration' || node.type === 'ExportNamedDeclaration' ||
          node.type === 'ExportAllDeclaration') && node.source && typeof node.source.value === 'string') {
-      classifySpec(node.source.value, 'import', signals, follow);
+      const s = node.source.value;
+      classifySpec(s, 'import', signals, follow);
+      if (node.type === 'ExportAllDeclaration') recordRel(s, true);
+      else if (node.type === 'ExportNamedDeclaration') {
+        const names = [];
+        let full = false;
+        for (const sp of node.specifiers || []) {
+          const k = staticKey(sp.local);
+          if (k === null) { full = true; break; }
+          names.push(k);
+        }
+        recordRel(s, full, full ? null : names);
+      } else if (node.specifiers.length === 0) {
+        recordRel(s, false, null);
+      } else {
+        const names = [];
+        let full = false;
+        for (const sp of node.specifiers) {
+          if (sp.type === 'ImportNamespaceSpecifier') { trackAliasBind(sp.local.name, s); recordRel(s, false, null); }
+          else if (sp.type === 'ImportSpecifier') {
+            const k = staticKey(sp.imported);
+            if (k === null) { full = true; break; }
+            names.push(k);
+          } else full = true; // default import may be a CJS module.exports function
+        }
+        if (full || names.length > 0) recordRel(s, full, full ? null : names);
+      }
     }
     if (node.type === 'ImportExpression') {
       const spec = literalSpec(node.source);
-      if (spec !== null) classifySpec(spec, 'import', signals, follow);
+      if (spec !== null) { classifySpec(spec, 'import', signals, follow); recordRel(spec, true); }
       else lateSpecs.push(['import', node.source]);
     }
     if (isProcessEnv(node)) signals.add('env: process.env');
@@ -446,14 +676,25 @@ function analyzeJs(source, signals, follow, depth = 0, where = null) {
       foldParent.set(node.left, node).set(node.right, node);
     }
     if (node.type === 'VariableDeclarator' && node.init) bind(node.id, node.init);
-    if (node.type === 'AssignmentExpression') bind(node.left, node.right);
-    if (node.params) for (const param of node.params) bind(param, null);
+    if (node.type === 'VariableDeclarator' && importDemand) {
+      const isReqInit = node.init && node.init.type === 'CallExpression' && requireArg(node.init);
+      const reqSpec = isReqInit ? literalSpec(requireArg(node.init)) : null;
+      if (reqSpec !== null) recordPatternDemand(node.id, reqSpec);
+      else shadowAlias(node.id);
+    }
+    if (node.type === 'AssignmentExpression') { bind(node.left, node.right); shadowAlias(node.left); }
+    if (node.type === 'FunctionDeclaration' && node.id) shadowAlias(node.id);
+    if (node.params) for (const param of node.params) { bind(param, null); shadowAlias(param); }
     if (node.type !== 'CallExpression') return;
     const reqArg = requireArg(node);
     if (reqArg) {
       const spec = literalSpec(reqArg);
-      if (spec !== null) classifySpec(spec, 'require', signals, follow);
-      else lateSpecs.push(['require', reqArg]);
+      if (spec !== null) {
+        classifySpec(spec, 'require', signals, follow);
+        if (parent && parent.type === 'ExpressionStatement') recordRel(spec, false, null);
+        else if (parent && parent.type === 'VariableDeclarator' && parent.init === node) { /* handled above */ }
+        else recordRel(spec, true);
+      } else lateSpecs.push(['require', reqArg]);
       return;
     }
     // (0, eval)(s) and (0, _cp.execSync)(cmd): the sequence only drops `this`
@@ -486,7 +727,9 @@ function analyzeJs(source, signals, follow, depth = 0, where = null) {
           node.arguments[0].type === 'Identifier' && node.arguments[0].name === '__dirname') {
         const parts = node.arguments.slice(1).map(argText);
         if (parts.every(Boolean) && /\.(js|cjs|mjs|ts|mts|cts)$/.test(parts[parts.length - 1])) {
-          follow.add(`./${parts.join('/')}`);
+          const s = `./${parts.join('/')}`;
+          follow.add(s);
+          recordRel(s, true);
         }
       }
       if (recv === 'String' && prop === 'fromCharCode' && node.arguments.length >= 8) {
@@ -512,8 +755,29 @@ function analyzeJs(source, signals, follow, depth = 0, where = null) {
         signals.add(`fs: ${recv ? `${recv}.` : ''}${prop}`);
       }
     }
-  });
-  for (const [kw, arg] of lateSpecs) lateSpec(kw, arg, bindings, signals, follow);
+  };
+  if (plan) {
+    const skipBase = walk.make({
+      FunctionDeclaration(n, st, c) { if (!plan.deferred.has(n)) walk.base.FunctionDeclaration(n, st, c); },
+      FunctionExpression(n, st, c) { if (!plan.deferred.has(n)) walk.base.FunctionExpression(n, st, c); },
+      ArrowFunctionExpression(n, st, c) { if (!plan.deferred.has(n)) walk.base.ArrowFunctionExpression(n, st, c); },
+      ObjectExpression(n, st, c) {
+        for (const prop of n.properties) if (!plan.deferredProps.has(prop)) c(prop, st);
+      },
+    }, walk.base);
+    walk.fullAncestor(ast, visit, skipBase);
+    while (plan.queue.length > 0) {
+      const fn = plan.queue.shift();
+      walk.fullAncestor(fn, visit, skipBase);
+    }
+  } else {
+    walk.fullAncestor(ast, visit);
+  }
+  for (const [kw, arg] of lateSpecs) {
+    const before = new Set(follow);
+    lateSpec(kw, arg, bindings, signals, follow);
+    for (const s of follow) if (!before.has(s)) recordRel(s, true);
+  }
   // Only the widest literal chain: its inner links are substrings of it.
   for (const [node, text] of folds) if (text && !folds.get(foldParent.get(node))) literalIocs(text, iocs);
   for (const [rt, how] of boots) signals.add(bootstrapSignal(rt, how, spawnRuns));
@@ -523,7 +787,9 @@ function analyzeJs(source, signals, follow, depth = 0, where = null) {
     signals.add(`exec-local: ${hit.runtime} ${short(hit.file.label)}${hit.detached ? ' (detached)' : ''}`);
     if (hit.file.resolved) {
       const rel = posix.relative(posix.dirname(where.from), hit.file.resolved);
-      follow.add(rel.startsWith('.') ? rel : `./${rel}`);
+      const s = rel.startsWith('.') ? rel : `./${rel}`;
+      follow.add(s);
+      recordRel(s, true);
     }
   }
   for (const host of iocs.rpc) signals.add(`c2: ${host}`);
@@ -671,7 +937,7 @@ function analyzeCommand(cmd, files, signals, scripts = {}, visited = new Set()) 
     if (resolved) queue.push({ path: resolved, depth: 0 });
   }
   for (const [rt, how] of boots) signals.add(bootstrapSignal(rt, how, [...new Set(runs)]));
-  walkFiles(files, queue.map((q) => q.path), signals);
+  walkFiles(files, queue.map((q) => q.path), signals, null, { reachability: true });
 }
 
 // The local files a shell line directly hands to a runtime, the "what does
@@ -698,23 +964,40 @@ function commandEntryFiles(cmd, files) {
 // resolution and runtime-code analysis. byFile (a Map) collects each file's
 // own signals; a shared `seen` lets several walks spend one file budget.
 // partial means a limit cut the walk short.
-function walkFiles(files, entryPaths, signals, byFile = null, { seen = new Set(), maxFiles = MAX_FILES, maxDepth = MAX_DEPTH } = {}) {
+function walkFiles(files, entryPaths, signals, byFile = null, { seen = new Set(), maxFiles = MAX_FILES, maxDepth = MAX_DEPTH, reachability = false } = {}) {
   const fresh = entryPaths.filter((p) => !seen.has(p));
   for (const p of fresh) seen.add(p);
+  const demands = new Map();
+  if (reachability) for (const p of fresh) demands.set(p, { full: true, names: new Set() });
   const queue = fresh.map((p) => ({ path: p, depth: 0 }));
   let partial = false;
   while (queue.length > 0 && seen.size <= maxFiles) {
     const { path, depth } = queue.shift();
     const follow = new Set();
+    const importDemand = reachability ? new Map() : null;
+    const moduleDemand = reachability && depth > 0 ? demands.get(path) : null;
     const own = byFile ? new Set() : signals;
-    analyzeJs(files.get(path), own, follow, 0, { files, from: path });
+    analyzeJs(files.get(path), own, follow, 0, { files, from: path }, { moduleDemand, importDemand });
     if (byFile) {
       byFile.set(path, own);
       for (const s of own) signals.add(s);
     }
     for (const spec of follow) {
       const resolved = resolveFile(files, path, spec);
-      if (!resolved || seen.has(resolved)) continue;
+      if (!resolved) continue;
+      if (reachability) {
+        const incoming = importDemand.get(spec) || { full: true, names: new Set() };
+        const prev = demands.get(resolved);
+        const widened = !prev || (incoming.full && !prev.full) || [...incoming.names].some((n) => !prev.names.has(n));
+        if (!widened && seen.has(resolved)) continue;
+        mergeDemand(demands, resolved, incoming.full, incoming.names);
+        if (seen.has(resolved)) {
+          if (depth < maxDepth) queue.push({ path: resolved, depth: depth + 1 });
+          continue;
+        }
+      } else if (seen.has(resolved)) {
+        continue;
+      }
       if (depth >= maxDepth) {
         partial = true;
         continue;
