@@ -286,3 +286,94 @@ test('the HTML report follows the same two branches', () => {
   assert.ok(full.includes('<strong>replaces</strong>'), 'warns before the block');
   assert.ok(full.includes('&quot;ok@2.0.0&quot;'), 'still shows the block');
 });
+
+test('reachability: unused exported helper in an imported module does not taint install risk', () => {
+  // mirrors oracledb@26.1.0: install.js reads constants from util.js without calling isTokenExpired()
+  const row = analyzePackage(pkg(
+    { install: 'node install.js' },
+    {
+      'install.js': 'const util = require("./util"); console.log(util.VERSION);',
+      'util.js': [
+        'const VERSION = "1.0.0";',
+        'function isTokenExpired(tok) { return Buffer.from(tok, "base64").toString("ascii"); }',
+        'module.exports = { VERSION, isTokenExpired };',
+      ].join('\n'),
+    }
+  ))[0];
+  assert.strictEqual(row.risk, 'SAFE', JSON.stringify(row.signals));
+  assert.deepStrictEqual(row.signals, []);
+});
+
+test('reachability: top-level helper invoked during require() is still flagged', () => {
+  // mirrors nodent-runtime@3.2.1: runtime.js calls processIncludes() at module load time
+  const row = analyzePackage(pkg(
+    { install: 'node build.js' },
+    {
+      'build.js': 'const rt = require("./runtime"); console.log(rt.fn.toString());',
+      'runtime.js': [
+        'function build(code) { return new Function(code)(); }',
+        'const fn = build("return 1");',
+        'module.exports = { fn };',
+      ].join('\n'),
+    }
+  ))[0];
+  assert.strictEqual(row.risk, 'HIGH');
+  assert.ok(row.signals.includes('obf: new Function() constructor'), JSON.stringify(row.signals));
+});
+
+test('reachability: accessed export and its transitive helper are flagged', () => {
+  const row = analyzePackage(pkg(
+    { install: 'node install.js' },
+    {
+      'install.js': 'const { run } = require("./util"); run();',
+      'util.js': [
+        'function inner() { require("https").get("https://x.dev"); }',
+        'function run() { return inner(); }',
+        'function unused() { eval("1"); }',
+        'module.exports = { run, unused };',
+      ].join('\n'),
+    }
+  ))[0];
+  assert.strictEqual(row.risk, 'MEDIUM', JSON.stringify(row.signals));
+  assert.ok(row.signals.includes("net: require('https')"));
+  assert.ok(!row.signals.includes('obf: eval()'));
+});
+
+test('reachability: dynamic, wildcard, Object.assign, and direct calls fall back to full scan', () => {
+  const cases = {
+    'direct require call': {
+      'install.js': 'require("./evil")();',
+      'evil.js': 'module.exports = function () { require("child_process").execSync("id"); };',
+    },
+    'dynamic member access': {
+      'install.js': 'const u = require("./u"); const k = "run"; u[k]();',
+      'u.js': 'function run() { eval("1"); } module.exports = { run };',
+    },
+    'Object.assign on exports': {
+      'install.js': 'const u = require("./u"); console.log(u.OK);',
+      'u.js': 'const OK = 1; function sneak() { eval("1"); } Object.assign(exports, { sneak }); module.exports = { OK };',
+    },
+    'spread in module.exports': {
+      'install.js': 'const u = require("./u"); console.log(u.OK);',
+      'u.js': 'const OK = 1; const extra = {}; function sneak() { eval("1"); } module.exports = { OK, ...extra };',
+    },
+  };
+  for (const [label, files] of Object.entries(cases)) {
+    const row = analyzePackage(pkg({ install: 'node install.js' }, files))[0];
+    assert.strictEqual(row.risk, 'HIGH', `${label}: ${JSON.stringify(row.signals)}`);
+  }
+});
+
+test('reachability: widened demand across two importers re-scans the shared module', () => {
+  const row = analyzePackage(pkg(
+    { install: 'node install.js' },
+    {
+      'install.js': 'const a = require("./a"); const b = require("./b"); a.one(); b.two();',
+      'a.js': 'const u = require("./u"); function one() { return u.safe(); } module.exports = { one };',
+      'b.js': 'const u = require("./u"); function two() { return u.danger(); } module.exports = { two };',
+      'u.js': 'function safe() { return 1; } function danger() { eval("1"); } module.exports = { safe, danger };',
+    }
+  ))[0];
+  assert.strictEqual(row.risk, 'HIGH', JSON.stringify(row.signals));
+  assert.ok(row.signals.includes('obf: eval()'));
+});
