@@ -60,6 +60,25 @@ jobs:
       # how the TanStack compromise moved, a workflow that never published
       # poisoning a shared cache the release job then restored.
       - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Build native Linux sandbox-trace binaries
+        run: |
+          set -euo pipefail
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          mkdir -p native/bin
+          cargo build --release --locked --manifest-path native/Cargo.toml
+          cp native/target/release/sandbox-trace native/bin/sandbox-trace-linux-x64
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-aarch64-linux-gnu >/dev/null
+          rustup target add aarch64-unknown-linux-gnu
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+            cargo build --release --locked --target aarch64-unknown-linux-gnu --manifest-path native/Cargo.toml
+          cp native/target/aarch64-unknown-linux-gnu/release/sandbox-trace native/bin/sandbox-trace-linux-arm64
+          chmod 755 native/bin/sandbox-trace-linux-x64 native/bin/sandbox-trace-linux-arm64
+          ls -la native/bin
       - run: npm test
 
       - name: Publish to npm

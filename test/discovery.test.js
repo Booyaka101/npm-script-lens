@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { findProjects, discoverLockfiles, nearestLockfileUp } = require('../src/lockfiles');
+const { findProjects, discoverLockfiles, nearestLockfileUp } = require('../dist/lockfiles');
 
 const LOCK = '{"lockfileVersion":3,"packages":{"":{"name":"p","version":"1.0.0"}}}';
 

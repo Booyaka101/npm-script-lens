@@ -10,7 +10,7 @@ const { spawn, execFileSync } = require('node:child_process');
 const tar = require('tar-stream');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 let server, tmp, projDir, basePath, requests = [], osvBatches = [];
 
 function makeTgz(entries) {
@@ -158,7 +158,7 @@ before(async () => {
 after(() => server.close());
 
 test('cache: second audit serves from disk with zero registry requests', async () => {
-  const { runAudit } = require('../src/cli');
+  const { runAudit } = require('../dist/cli');
   const first = await runAudit(projDir, { trust: false });
   assert.strictEqual(first.length, 2);
   assert.ok(requests.length > 0, 'first run hits the registry');
@@ -176,7 +176,7 @@ test('cache: second audit serves from disk with zero registry requests', async (
 });
 
 test('via chains come from lockfile dependency edges', async () => {
-  const { runAudit } = require('../src/cli');
+  const { runAudit } = require('../dist/cli');
   const results = await runAudit(projDir, { trust: false });
   const byName = Object.fromEntries(results.map((r) => [r.name, r]));
   assert.deepStrictEqual(byName.pkgb.via, ['pkga']);
@@ -184,7 +184,7 @@ test('via chains come from lockfile dependency edges', async () => {
 });
 
 test('diff mode audits only new packages and reports gained capabilities on upgrades', async () => {
-  const { runAudit } = require('../src/cli');
+  const { runAudit } = require('../dist/cli');
   const upgProj = writeProj('upgproj', { 'node_modules/pkgc': { version: '2.0.0' } });
   const upgBase = path.join(tmp, 'upg-base-lock.json');
   writeLock(upgBase, { 'node_modules/pkgc': { version: '1.0.0' }, 'node_modules/pkgb': { version: '2.0.0' } });
@@ -199,8 +199,8 @@ test('diff mode audits only new packages and reports gained capabilities on upgr
 });
 
 test('trust: OSV MAL advisory flags package, forces allowScripts false, renders badge', async () => {
-  const { runAudit } = require('../src/cli');
-  const { buildReport, buildAllowScripts, buildSarif } = require('../src/reporter');
+  const { runAudit } = require('../dist/cli');
+  const { buildReport, buildAllowScripts, buildSarif } = require('../dist/reporter');
   const results = await runAudit(projDir, { cache: false });
   const pkga = results.find((r) => r.name === 'pkga');
   assert.strictEqual(pkga.malicious, true);
@@ -229,7 +229,7 @@ test('trust: OSV MAL advisory flags package, forces allowScripts false, renders 
 });
 
 test('offline mode analyzes node_modules without touching the registry', async () => {
-  const { runAudit } = require('../src/cli');
+  const { runAudit } = require('../dist/cli');
   const dir = writeProj('offproj', { 'node_modules/pkgx': { version: '1.0.0' } });
   const nm = path.join(dir, 'node_modules', 'pkgx');
   fs.mkdirSync(nm, { recursive: true });
@@ -341,12 +341,12 @@ test('pnpm sync: counts mixed additions, removals and changes once per name', as
   assert.strictEqual(out.status, 1, out.stderr);
   assert.ok(out.stdout.includes('1 current, 1 new, 1 removed, 1 changed.'), out.stdout);
   assert.ok(out.stderr.includes('(3 change(s) needed)'), out.stderr);
-  const { MANAGERS } = require('../src/pm-contract');
+  const { MANAGERS } = require('../dist/pm-contract');
   assert.deepStrictEqual(MANAGERS.pnpm.readExisting(dir), { pkga: false, pkgc: true, userpkg: true });
 });
 
 test('pnpm sync: any malicious version overrides a clean representative in either order', async () => {
-  const { runAudit } = require('../src/cli');
+  const { runAudit } = require('../dist/cli');
   for (const versions of [['0.9.0', '1.0.0'], ['1.0.0', '0.9.0']]) {
     const dir = writePnpmProj(`pnpm-versions-${versions[0]}`, versions.map((v) => `pkga@${v}`));
     // Cache hits remove fetch scheduling from the representative-order check.
@@ -793,7 +793,7 @@ test('mcp: classify_allowscripts splits packages into allowScripts + _review', a
 });
 
 test('unresolved binaries are resolved against their lockfile owner and re-scored', async () => {
-  const { runAudit } = require('../src/cli');
+  const { runAudit } = require('../dist/cli');
   const dir = writeProj('binproj', {
     'node_modules/userpkg': { version: '1.0.0' },
     'node_modules/toolpkg': { version: '1.0.0' },
@@ -813,7 +813,7 @@ test('unresolved binaries are resolved against their lockfile owner and re-score
 });
 
 test('--deep follows bare requires into lockfile packages; refs never leak', async () => {
-  const { runAudit } = require('../src/cli');
+  const { runAudit } = require('../dist/cli');
   const dir = writeProj('deepproj', {
     'node_modules/usehelper': { version: '1.0.0' },
     'node_modules/helper': { version: '1.0.0' },
@@ -829,7 +829,7 @@ test('--deep follows bare requires into lockfile packages; refs never leak', asy
 });
 
 test('manifest: stable behavior receipt, --check passes clean and fails with a diff on drift', async () => {
-  const { buildManifest, serializeManifest, diffManifests } = require('../src/reporter');
+  const { buildManifest, serializeManifest, diffManifests } = require('../dist/reporter');
   const dir = writeProj('manproj', { 'node_modules/pkga': { version: '1.0.0' } });
 
   // write
@@ -880,7 +880,7 @@ test('manifest: stable behavior receipt, --check passes clean and fails with a d
 });
 
 test('buildSarif: levels, rules, lockfile line anchors, note in report', () => {
-  const { buildSarif, buildReport } = require('../src/reporter');
+  const { buildSarif, buildReport } = require('../dist/reporter');
   const results = [
     { name: 'pkga', version: '1.0.0', rows: [{ script: 'postinstall', command: 'node p.js', risk: 'MEDIUM', signals: ['net: https.get'] }] },
     { name: 'bad', version: '3.0.0', rows: [{ script: 'install', command: 'x', risk: 'HIGH', signals: ['exec: node-gyp rebuild'] }] },

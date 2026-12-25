@@ -93,7 +93,7 @@ jobs:
           fi
 
           echo "── allow --write ────────────────────────────────"
-          node "$GITHUB_WORKSPACE/src/cli.js" allow --path /tmp/pmc --no-trust --write
+          node "$GITHUB_WORKSPACE/dist/cli.js" allow --path /tmp/pmc --no-trust --write
 
           echo "── AFTER allow --write ──────────────────────────"
           after=$(probe); echo "$after"

@@ -9,7 +9,7 @@ const {
   resolvePnpmDecision,
   resolvePnpmWorkspaceDecision,
   selectorMatchesAnyDep,
-} = require('../src/pnpm-selectors');
+} = require('../dist/pnpm-selectors');
 
 test('parsePnpmSelector parses bare package names (scoped and unscoped)', () => {
   const bare = parsePnpmSelector('esbuild');

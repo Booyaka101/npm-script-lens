@@ -31,6 +31,27 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: TypeScript check and dist freshness
+        if: matrix.node == 22
+        run: |
+          npm run typecheck
+          npm run build
+          git diff --exit-code dist/
+      - name: Build native Linux sandbox-trace binary
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          cargo build --release --locked --manifest-path native/Cargo.toml
+      - name: Native Rust sandbox tests
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: |
+          cargo fmt --check --manifest-path native/Cargo.toml
+          cargo clippy --all-targets --manifest-path native/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path native/Cargo.toml
       - run: npm test
 
       # The VS Code extension has its own suite and its own package.json, so the

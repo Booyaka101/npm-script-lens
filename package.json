@@ -11,20 +11,27 @@
   "homepage": "https://github.com/Booyaka101/npm-script-lens#readme",
   "bugs": "https://github.com/Booyaka101/npm-script-lens/issues",
   "bin": {
-    "npm-script-lens": "src/cli.js"
+    "npm-script-lens": "dist/cli.js"
   },
-  "main": "src/cli.js",
+  "main": "dist/cli.js",
   "engines": {
     "node": ">=18"
   },
   "files": [
-    "src",
+    "dist",
+    "native/Cargo.toml",
+    "native/Cargo.lock",
+    "native/src",
+    "native/bin",
     "action.yml",
     "README.md"
   ],
   "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build",
     "test": "node --test",
-    "demo:report": "node src/cli.js audit --path fixtures/demo --out fixtures/demo-report.md"
+    "demo:report": "node dist/cli.js audit --path fixtures/demo --out fixtures/demo-report.md"
   },
   "keywords": [
     "npm",
@@ -72,5 +79,9 @@
     "acorn-walk": "^8.3.0",
     "commander": "^13.1.0",
     "tar-stream": "^3.1.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.30",
+    "typescript": "5.9.3"
   }
 }

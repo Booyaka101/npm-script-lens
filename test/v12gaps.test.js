@@ -12,7 +12,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 const OPT_FIXTURE = path.join(ROOT, 'fixtures', 'v12-optional-gap');
 const EGLOBAL_FIXTURE = path.join(ROOT, 'fixtures', 'v12-eglobal');
 let server, base, tmp;
@@ -69,7 +69,7 @@ after(() => {
 });
 
 test('checkOptionalGap: flags uncovered optional deps with install scripts (#9562)', async () => {
-  const { checkOptionalGap } = require('../src/v12gaps');
+  const { checkOptionalGap } = require('../dist/v12gaps');
   const findings = await checkOptionalGap(OPT_FIXTURE);
   assert.deepStrictEqual(findings.map((f) => f.package), ['gap-opt', 'ghost-opt']);
   const gap = findings[0];
@@ -89,7 +89,7 @@ test('checkOptionalGap: flags uncovered optional deps with install scripts (#956
 });
 
 test('checkOptionalGap: bare-name allowScripts entries count as covered', async () => {
-  const { checkOptionalGap } = require('../src/v12gaps');
+  const { checkOptionalGap } = require('../dist/v12gaps');
   const dir = path.join(tmp, 'bare-name');
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(path.join(OPT_FIXTURE, 'package-lock.json'), path.join(dir, 'package-lock.json'));
@@ -130,7 +130,7 @@ const inertLockDir = (dir) => {
 };
 
 test('checkOptionalGap: a fixed npm drops inert optional deps, keeps the ones that install here', async () => {
-  const { checkOptionalGap } = require('../src/v12gaps');
+  const { checkOptionalGap } = require('../dist/v12gaps');
   const dir = inertLockDir(path.join(tmp, 'inert-fixed'));
   const findings = await checkOptionalGap(dir, { npmVersion: '12.0.1' });
   assert.deepStrictEqual(findings.map((f) => f.package), ['live-opt'],
@@ -142,7 +142,7 @@ test('checkOptionalGap: a fixed npm drops inert optional deps, keeps the ones th
 });
 
 test('checkOptionalGap: an older npm still reports the inert optional deps (behavior unchanged)', async () => {
-  const { checkOptionalGap } = require('../src/v12gaps');
+  const { checkOptionalGap } = require('../dist/v12gaps');
   const dir = inertLockDir(path.join(tmp, 'inert-old'));
   const findings = await checkOptionalGap(dir, { npmVersion: '11.17.0' });
   assert.deepStrictEqual(findings.map((f) => f.package), ['fsevents', 'live-opt', 'negated-opt'],
@@ -151,7 +151,7 @@ test('checkOptionalGap: an older npm still reports the inert optional deps (beha
 });
 
 test('skipsInertOptional: the v11 and v12 release lines have different floors', () => {
-  const { skipsInertOptional, INERT_SKIP_FROM } = require('../src/npm-contract');
+  const { skipsInertOptional, INERT_SKIP_FROM } = require('../dist/npm-contract');
   assert.deepStrictEqual(INERT_SKIP_FROM, { npm11: '11.18.0', npm12: '12.0.0' });
   assert.strictEqual(skipsInertOptional('11.17.0'), false);
   assert.strictEqual(skipsInertOptional('11.18.0'), true);
@@ -165,7 +165,7 @@ test('skipsInertOptional: the v11 and v12 release lines have different floors', 
 });
 
 test('platformAllows: bare entries allowlist, ! entries block, empty means everywhere', () => {
-  const { platformAllows, isInertHere } = require('../src/v12gaps');
+  const { platformAllows, isInertHere } = require('../dist/v12gaps');
   assert.strictEqual(platformAllows(['darwin'], 'darwin'), true);
   assert.strictEqual(platformAllows(['darwin'], 'linux'), false);
   assert.strictEqual(platformAllows(['!win32'], 'win32'), false);
@@ -199,7 +199,7 @@ test('cli e2e: the gaps report names the checked npm and the fixed-in version', 
 });
 
 test('checkEglobal: flags scripted global installs in workflows (#9463)', async () => {
-  const { checkEglobal } = require('../src/v12gaps');
+  const { checkEglobal } = require('../dist/v12gaps');
   const findings = await checkEglobal(EGLOBAL_FIXTURE);
   assert.deepStrictEqual(findings.map((f) => [f.package, f.line]),
     [['toolg', 9], ['gypg', 14], ['toolg', 16]], 'anchored to the run lines');
@@ -220,7 +220,7 @@ test('checkEglobal: flags scripted global installs in workflows (#9463)', async 
 });
 
 test('globalNpmInstalls: line parsing edge cases', () => {
-  const { globalNpmInstalls, splitSpec } = require('../src/v12gaps');
+  const { globalNpmInstalls, splitSpec } = require('../dist/v12gaps');
   assert.deepStrictEqual(globalNpmInstalls('npm install express'), [], 'not global');
   assert.deepStrictEqual(globalNpmInstalls('  - run: npm i -g foo@1.2.3')[0].specs, ['foo@1.2.3']);
   assert.deepStrictEqual(globalNpmInstalls('npm install --global @scope/tool')[0].specs, ['@scope/tool']);
@@ -280,7 +280,7 @@ test('action e2e: v12-gaps mode writes summary and merges into existing SARIF', 
   const summaryFile = path.join(projDir, 'summary.md');
   fs.writeFileSync(summaryFile, '');
   const { status, stdout } = await new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(ROOT, 'src', 'action.js'), 'v12-gaps'], {
+    const child = spawn(process.execPath, [path.join(ROOT, 'dist', 'action.js'), 'v12-gaps'], {
       cwd: projDir,
       timeout: 60000,
       env: {

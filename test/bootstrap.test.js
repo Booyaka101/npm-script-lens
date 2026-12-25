@@ -3,12 +3,12 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { analyzePackage, runtimeBootstrapFindings, runtimeInvocation, splitShell } = require('../src/analyzer');
-const { buildReport, buildSarif } = require('../src/reporter');
+const { analyzePackage, runtimeBootstrapFindings, runtimeInvocation, splitShell } = require('../dist/analyzer');
+const { buildReport, buildSarif } = require('../dist/reporter');
 const { start } = require('../scripts/serve-bootstrap-fixtures');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 const FIX = (d) => path.join('fixtures', 'bootstrap', d);
 
 // A package built inline for the unit-level analyzer assertions.

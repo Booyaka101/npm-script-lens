@@ -4,7 +4,7 @@
 // never reads a stale cached age, so both are pinned here.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { evaluateCooldown, ageHours, fmtAge, DEFAULT_HOURS } = require('../src/cooldown');
+const { evaluateCooldown, ageHours, fmtAge, DEFAULT_HOURS } = require('../dist/cooldown');
 
 const NOW = Date.parse('2026-08-05T12:00:00Z');
 const agoH = (h) => new Date(NOW - h * 3600000).toISOString();

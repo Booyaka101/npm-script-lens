@@ -6,7 +6,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { enginesMinimum } = require('../src/publish');
+const { enginesMinimum } = require('../dist/publish');
 
 const ROOT = path.join(__dirname, '..');
 const pkg = require('../package.json');

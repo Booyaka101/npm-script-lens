@@ -69,8 +69,8 @@ before(async () => {
 after(() => server.close());
 
 test('implicit node-gyp build is synthesized and scores HIGH', async () => {
-  const { fetchPackage } = require('../src/registry');
-  const { analyzePackage } = require('../src/analyzer');
+  const { fetchPackage } = require('../dist/registry');
+  const { analyzePackage } = require('../dist/analyzer');
   const pkg = await fetchPackage('mock-gyp', '1.0.0');
   assert.strictEqual(pkg.implicitGyp, true);
   assert.strictEqual(pkg.scripts.install, 'node-gyp rebuild');
@@ -80,7 +80,7 @@ test('implicit node-gyp build is synthesized and scores HIGH', async () => {
 });
 
 test('packages without install-time scripts skip the tarball download', async () => {
-  const { fetchPackage } = require('../src/registry');
+  const { fetchPackage } = require('../dist/registry');
   const pkg = await fetchPackage('clean-pkg', '1.0.0');
   assert.deepStrictEqual(pkg.scripts, {});
   assert.strictEqual(pkg.files.size, 0);
@@ -88,15 +88,15 @@ test('packages without install-time scripts skip the tarball download', async ()
 });
 
 test('tarball package.json overrides the registry script copy', async () => {
-  const { fetchPackage } = require('../src/registry');
-  const { analyzePackage } = require('../src/analyzer');
+  const { fetchPackage } = require('../dist/registry');
+  const { analyzePackage } = require('../dist/analyzer');
   const pkg = await fetchPackage('override', '1.0.0');
   assert.strictEqual(pkg.scripts.postinstall, 'node real.js');
   assert.strictEqual(analyzePackage(pkg)[0].risk, 'MEDIUM');
 });
 
 test('a 429 is retried once, then named as a rate limit', async () => {
-  const { fetchPackage } = require('../src/registry');
+  const { fetchPackage } = require('../dist/registry');
   const pkg = await fetchPackage('limited', '1.0.0');
   assert.deepStrictEqual(pkg.scripts, {});
   assert.strictEqual(requests.filter((u) => u === '/limited/1.0.0').length, 2);
@@ -105,14 +105,14 @@ test('a 429 is retried once, then named as a rate limit', async () => {
 });
 
 test('missing package rejects without retry storm', async () => {
-  const { fetchPackage } = require('../src/registry');
+  const { fetchPackage } = require('../dist/registry');
   const countBefore = requests.length;
   await assert.rejects(() => fetchPackage('ghost', '9.9.9'), /HTTP 404/);
   assert.strictEqual(requests.length, countBefore + 1, 'a 404 is final, exactly one request');
 });
 
 test('the tarball index keeps #! scripts whatever their name, and names the files too large to read', async () => {
-  const { fetchPackage } = require('../src/registry');
+  const { fetchPackage } = require('../dist/registry');
   const pkg = await fetchPackage('shebang', '1.0.0', { forceTarball: true });
   assert.deepStrictEqual([...pkg.files.keys()].sort(), ['bin/crc.njs', 'bin/tool', 'package.json']);
   assert.deepStrictEqual(pkg.skipped, ['dist/huge.js']);
@@ -122,7 +122,7 @@ test('the offline index keeps the same files as the tarball index', () => {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
-  const { loadLocalPackage } = require('../src/registry');
+  const { loadLocalPackage } = require('../dist/registry');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lens-local-'));
   const pkg = path.join(dir, 'node_modules', 'shebang');
   fs.mkdirSync(path.join(pkg, 'bin'), { recursive: true });

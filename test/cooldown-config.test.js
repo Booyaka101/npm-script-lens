@@ -12,16 +12,16 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 const FIX = (name) => path.join(ROOT, 'fixtures', name);
 
 const {
   COOLDOWN, MANAGERS, parseYarnDuration, yarnDuration, excludeForm, cooldownValue, readBunfig,
-} = require('../src/pm-contract');
+} = require('../dist/pm-contract');
 const {
   readCooldownConfig, classifyCooldown, findEnforcedCooldown, unitSuspicion,
   resolveYarnVersion, diffExclude, cooldownFindings, fmtHours, STATUS, renderCooldownConfig,
-} = require('../src/cooldown');
+} = require('../dist/cooldown');
 
 // Fixtures are copied out before any --write test: the monorepo cases also
 // need a parent with no lockfile above them, which nothing inside this repo
@@ -499,7 +499,7 @@ test('audit without --cooldown-config says nothing about it', async () => {
 // --- the Action gate -------------------------------------------------------
 
 test('the cooldown-check Action mode gates like sources-check', async () => {
-  const action = path.join(ROOT, 'src', 'action.js');
+  const action = path.join(ROOT, 'dist', 'action.js');
   const run = (dir) => new Promise((resolve) => {
     const child = spawn(process.execPath, [action, 'cooldown-check'],
       { cwd: ROOT, env: { ...process.env, INPUT_PATH: dir, GITHUB_STEP_SUMMARY: '' }, timeout: 60000 });
@@ -530,7 +530,7 @@ test('doctor names the manager, file, key, raw value and converted hours', async
 });
 
 test('completion offers the command and its flags', async () => {
-  const { COMMANDS, FLAGS } = require('../src/completion');
+  const { COMMANDS, FLAGS } = require('../dist/completion');
   assert.ok(COMMANDS.includes('cooldown'));
   for (const flag of ['--cooldown', '--cooldown-allow', '--cooldown-config']) {
     assert.ok(FLAGS.includes(flag), flag);
@@ -662,7 +662,7 @@ test('a lockfile path as --path labels the project "." , not ".."', async () => 
   const res = await runCli(['cooldown', '--path', path.join(dir, 'packages', 'web', 'pnpm-lock.yaml'), '--check']);
   assert.strictEqual(res.status, 1);
   assert.ok(!res.stdout.includes('[..]') && !res.stderr.includes('(..)'), res.stdout + res.stderr);
-  const action = path.join(ROOT, 'src', 'action.js');
+  const action = path.join(ROOT, 'dist', 'action.js');
   const out = await new Promise((resolve) => {
     const child = spawn(process.execPath, [action, 'cooldown-check'], {
       cwd: ROOT, env: { ...process.env, INPUT_PATH: path.join(FIX('cooldown-npm-ok'), 'package-lock.json') }, timeout: 60000,
@@ -707,7 +707,7 @@ test('doctor warns only on statuses that fail, and never says it twice', async (
 });
 
 test('the Action emits ::error:: only for statuses the check fails on', async () => {
-  const action = path.join(ROOT, 'src', 'action.js');
+  const action = path.join(ROOT, 'dist', 'action.js');
   const out = await new Promise((resolve) => {
     const child = spawn(process.execPath, [action, 'cooldown-check'], {
       cwd: ROOT, env: { ...process.env, INPUT_PATH: FIX('cooldown-bun-missing') }, timeout: 60000,
@@ -802,7 +802,7 @@ test("npm's repeat semantics: a plain key overwrites, only key[] appends", () =>
   // Verified against npm 11.19.1. Reading a repeated plain key as a list would
   // report exemptions npm does not actually apply.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lens-arr-'));
-  const { readNpmrcKeys } = require('../src/npmrc');
+  const { readNpmrcKeys } = require('../dist/npmrc');
   const K = 'min-release-age-exclude';
   const at = (body) => {
     fs.writeFileSync(path.join(dir, '.npmrc'), body);
@@ -831,14 +831,14 @@ test('--write commits an exemption list npm actually honours', async () => {
 });
 
 test('a stale exemption list is replaced, not appended to', () => {
-  const { mergeNpmrc } = require('../src/npmrc');
+  const { mergeNpmrc } = require('../dist/npmrc');
   assert.strictEqual(
     mergeNpmrc('min-release-age-exclude=stale\nregistry=https://r/\n', { 'min-release-age-exclude': ['a', 'b'] }),
     'min-release-age-exclude[]=a\nmin-release-age-exclude[]=b\nregistry=https://r/\n');
 });
 
 test('every manager round-trips the exemption forms it accepts', () => {
-  const { excludeForm } = require('../src/pm-contract');
+  const { excludeForm } = require('../dist/pm-contract');
   const LOCK = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yarn: 'yarn.lock', bun: 'bun.lock' };
   const list = ['left-pad', '@scope/name', '@myorg/*', 'pkg@1.2.3', 'a@1 || a@2'];
   for (const id of Object.keys(LOCK)) {

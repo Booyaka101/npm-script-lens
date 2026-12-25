@@ -4,8 +4,8 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { loadPolicy, evaluate, DEFAULT_POLICY } = require('../src/policy');
-const { packageRisk } = require('../src/reporter');
+const { loadPolicy, evaluate, DEFAULT_POLICY } = require('../dist/policy');
+const { packageRisk } = require('../dist/reporter');
 
 const NOW = Date.UTC(2026, 6, 24);
 const R = (over) => ({ name: 'p', version: '1.0.0', rows: [{ risk: 'LOW', signals: ['env: process.env'] }], ...over });

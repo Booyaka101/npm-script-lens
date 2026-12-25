@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { fetchPackage } = require('../src/registry');
-const { analyzePackage } = require('../src/analyzer');
+const { fetchPackage } = require('../dist/registry');
+const { analyzePackage } = require('../dist/analyzer');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -49,7 +49,7 @@ test('acceptance: action exits 1 on HIGH, posts PR comment, valid allowScripts',
   fs.writeFileSync(eventPath, JSON.stringify({ pull_request: { number: 7 } }));
   fs.writeFileSync(summaryPath, '');
   // async spawn: the mock server above must keep serving while the child runs
-  const child = spawn(process.execPath, [path.join(ROOT, 'src', 'action.js')], {
+  const child = spawn(process.execPath, [path.join(ROOT, 'dist', 'action.js')], {
     timeout: 180000,
     env: {
       ...process.env,

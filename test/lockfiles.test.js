@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseYarnLock, parsePnpmLock, parseBunLock, resolveLockfile, viaChain, collectPnpmExtraDeps } = require('../src/lockfiles');
+const { parseYarnLock, parsePnpmLock, parseBunLock, resolveLockfile, viaChain, collectPnpmExtraDeps } = require('../dist/lockfiles');
 
 const byKey = ({ deps }) => Object.fromEntries(deps.map((d) => [d.name, d.version]));
 const edgeObj = ({ edges }) => Object.fromEntries([...edges].map(([k, v]) => [k, [...v].sort()]));

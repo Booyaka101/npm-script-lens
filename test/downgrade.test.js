@@ -11,10 +11,10 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 const FIX = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, 'fixtures', 'trust', f), 'utf8'));
 
-const { versionTier, assess, renderTrustReport } = require('../src/downgrade');
+const { versionTier, assess, renderTrustReport } = require('../dist/downgrade');
 
 let server, registryUrl, cacheDir;
 

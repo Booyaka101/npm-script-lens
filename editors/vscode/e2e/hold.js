@@ -13,7 +13,7 @@ exports.run = async function run() {
   const ext = vscode.extensions.getExtension('booyaka101.npm-script-lens');
   const api = await ext.activate();
 
-  const cliPath = path.resolve(__dirname, '../../../src/cli.js');
+  const cliPath = path.resolve(__dirname, '../../../dist/cli.js');
   const cfg = vscode.workspace.getConfiguration('npmScriptLens');
   await cfg.update('command', `node "${cliPath}"`, vscode.ConfigurationTarget.Workspace);
   await cfg.update('trust', false, vscode.ConfigurationTarget.Workspace);

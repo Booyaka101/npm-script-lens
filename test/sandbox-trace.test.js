@@ -6,9 +6,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const { score } = require('../src/analyzer');
-const { sandboxTraceFinding } = require('../src/runtime');
-const { buildReport, buildSarif } = require('../src/reporter');
+const { score } = require('../dist/analyzer');
+const { sandboxTraceFinding } = require('../dist/runtime');
+const { buildReport, buildSarif } = require('../dist/reporter');
 const {
   TRACE_SCHEMA_VERSION,
   SandboxUnavailableError,
@@ -20,10 +20,10 @@ const {
   traceToSignals,
   mergeTraceIntoRows,
   tracePackageScripts,
-} = require('../src/sandbox-trace');
+} = require('../dist/sandbox-trace');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 
 function sampleTrace(overrides = {}) {
   return {

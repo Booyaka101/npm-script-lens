@@ -14,12 +14,12 @@ const {
   analyzePublish, checkPublish, classifyAuth, oidcBreakage, nodePinBelowFloor, enginesMinimum,
   detectRunPublisher, classifyRunsOn, parseYamlish, idTokenGrant, publishFindings,
   resolveLocalUses,
-} = require('../src/publish');
-const { PUBLISH } = require('../src/npm-contract');
+} = require('../dist/publish');
+const { PUBLISH } = require('../dist/npm-contract');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
-const ACTION = path.join(ROOT, 'src', 'action.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
+const ACTION = path.join(ROOT, 'dist', 'action.js');
 const FIX = (name) => path.join(ROOT, 'fixtures', name);
 let tmp;
 
@@ -568,7 +568,7 @@ test('action publish-check: ::error + ❌ summary + SARIF merge + exit 1 on TOKE
   fs.writeFileSync(summary, '');
   const sarifFile = path.join(tmp, 'merged.sarif');
   // seed the SARIF the audit step would have written
-  const { buildSarif } = require('../src/reporter');
+  const { buildSarif } = require('../dist/reporter');
   fs.writeFileSync(sarifFile, JSON.stringify(buildSarif([], { lockPath: 'package-lock.json', lockText: '' }), null, 2));
   const { status, stdout } = await run(['publish-check'], {
     INPUT_PATH: FIX('publish-token'),
@@ -786,7 +786,7 @@ test('action publish-check: ::error + BROKEN-named summary + SARIF merge + exit 
   const summary = path.join(tmp, 'summary-broken.md');
   fs.writeFileSync(summary, '');
   const sarifFile = path.join(tmp, 'merged-broken.sarif');
-  const { buildSarif } = require('../src/reporter');
+  const { buildSarif } = require('../dist/reporter');
   fs.writeFileSync(sarifFile, JSON.stringify(buildSarif([], { lockPath: 'package-lock.json', lockText: '' }), null, 2));
   const { status, stdout } = await run(['publish-check'], {
     INPUT_PATH: FIX('publish-oidc-broken'),
@@ -807,7 +807,7 @@ test('action publish-check: ::error + BROKEN-named summary + SARIF merge + exit 
 // the gate says who can cause it to publish today. DANGEROUS beats
 // REVIEWABLE; otherwise environment wins; otherwise the weakest trigger.
 
-const { classifyGate, readTriggers } = require('../src/publish');
+const { classifyGate, readTriggers } = require('../dist/publish');
 const trig = (yaml) => readTriggers(parseYamlish(yaml), '.github/workflows/release.yml');
 
 test('readTriggers: block map, flow list, scalar and quoted "on": forms', () => {
@@ -1070,6 +1070,6 @@ test('action publish-check: exit 1 + ::error + DANGEROUS summary on a dangerous 
 });
 
 test('completion: shells learn --require-gate', () => {
-  const { completionScript } = require('../src/completion');
+  const { completionScript } = require('../dist/completion');
   for (const shell of ['bash', 'zsh', 'fish']) assert.ok(completionScript(shell).includes('require-gate'), shell);
 });
