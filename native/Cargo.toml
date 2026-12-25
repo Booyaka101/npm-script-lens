@@ -1,0 +1,22 @@
+[package]
+name = "npm-script-lens-sandbox-trace"
+version = "2.0.0"
+edition = "2021"
+license = "MIT"
+authors = ["Christo Bosch <cbosch101@gmail.com>"]
+description = "Linux kernel-enforced sandbox trace runner (Landlock + seccomp-bpf + unprivileged netns + canary credentials) for npm-script-lens."
+repository = "https://github.com/Booyaka101/npm-script-lens"
+
+[[bin]]
+name = "sandbox-trace"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

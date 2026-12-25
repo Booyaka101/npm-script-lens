@@ -5,8 +5,8 @@
 // btree-shaped written to disk. Used by test/bootstrap.test.js,
 // test/runtime.test.js and for manual e2e:
 //   node scripts/serve-bootstrap-fixtures.js            # prints the base URL
-//   NPM_SCRIPT_LENS_REGISTRY=<url> node src/cli.js audit --json --path fixtures/bootstrap/chaindrop-shape
-//   NPM_SCRIPT_LENS_REGISTRY=<url> node src/cli.js diff btree-good@1.0.0 btree-good@1.0.1 --runtime
+//   NPM_SCRIPT_LENS_REGISTRY=<url> node dist/cli.js audit --json --path fixtures/bootstrap/chaindrop-shape
+//   NPM_SCRIPT_LENS_REGISTRY=<url> node dist/cli.js diff btree-good@1.0.0 btree-good@1.0.1 --runtime
 const http = require('node:http');
 const zlib = require('node:zlib');
 const tar = require('tar-stream');

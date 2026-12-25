@@ -50,7 +50,7 @@ exports.run = async function run() {
 
     // Point at the CLI in this repo instead of npx, and keep the audit offline
     // by leaving trust off: the fixture's tarballs are already cached.
-    const cliPath = path.resolve(__dirname, '../../../src/cli.js');
+    const cliPath = path.resolve(__dirname, '../../../dist/cli.js');
     assert.ok(fs.existsSync(cliPath), `CLI not found at ${cliPath}`);
     const cfg = vscode.workspace.getConfiguration('npmScriptLens');
     await cfg.update('command', `node "${cliPath}"`, vscode.ConfigurationTarget.Workspace);

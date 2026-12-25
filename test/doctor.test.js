@@ -6,11 +6,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { classifyDryRun } = require('../src/review');
-const { SAMPLE_DRY_RUN } = require('../src/npm-contract');
+const { classifyDryRun } = require('../dist/review');
+const { SAMPLE_DRY_RUN } = require('../dist/npm-contract');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 let tmp, npm10, npm12, npm13drift, registry;
 
 function runCli(args, env = {}) {

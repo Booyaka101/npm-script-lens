@@ -15,7 +15,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 
 function run(args) {
   return execFileSync(process.execPath, [CLI, ...args], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });

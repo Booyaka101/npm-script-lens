@@ -2,7 +2,7 @@
   "name": "npm-script-lens",
   "displayName": "npm-script-lens",
   "description": "See what install scripts actually do before you approve them: inline risk in package.json for npm/pnpm/yarn/bun allowlists, provenance identity, and npm 12 migration checks.",
-  "version": "1.21.1",
+  "version": "2.0.0",
   "publisher": "booyaka101",
   "license": "MIT",
   "engines": {
@@ -282,7 +282,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "sync:pnpm-yaml": "node -e \"require('node:fs').copyFileSync('../../src/pnpm-yaml.js', 'src/pnpm-yaml.js')\"",
+    "sync:pnpm-yaml": "node -e \"require('node:fs').copyFileSync('../../dist/pnpm-yaml.js', 'src/pnpm-yaml.js')\"",
     "preflight": "node scripts/preflight.mjs",
     "vscode:publish": "node scripts/preflight.mjs && vsce publish",
     "test:vscode": "node e2e/run.js"

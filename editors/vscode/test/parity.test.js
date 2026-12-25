@@ -14,7 +14,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { managerById } = require('../../../src/pm-contract');
+const { managerById } = require('../../../dist/pm-contract');
 const core = require('../src/core');
 
 // Every shape that changes which branch a writer takes: fresh file, existing
@@ -72,8 +72,8 @@ const CASES = [
   ],
 ];
 
-test('editors/vscode/src/pnpm-yaml.js is byte-identical to src/pnpm-yaml.js', () => {
-  const cliCopy = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'pnpm-yaml.js'));
+test('editors/vscode/src/pnpm-yaml.js is byte-identical to dist/pnpm-yaml.js', () => {
+  const cliCopy = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'dist', 'pnpm-yaml.js'));
   const vscodeCopy = fs.readFileSync(path.join(__dirname, '..', 'src', 'pnpm-yaml.js'));
   assert.ok(cliCopy.equals(vscodeCopy), 'run `npm run sync:pnpm-yaml` in editors/vscode so both copies stay identical');
 });

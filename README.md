@@ -9,10 +9,10 @@
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-1-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-1-light.svg" />
     <img alt="Quick Start" src=".github/assets/btn-1-light.svg" height="34" />
-  </picture></a>&nbsp;&nbsp;<a href="https://github.com/Booyaka101/npm-script-lens/releases/tag/v1.21.1"><picture>
+  </picture></a>&nbsp;&nbsp;<a href="https://github.com/Booyaka101/npm-script-lens/releases/tag/v2.0.0"><picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg" />
-    <img alt="Release v1.21.1" src=".github/assets/btn-2-light.svg" height="34" />
+    <img alt="Release v2.0.0" src=".github/assets/btn-2-light.svg" height="34" />
   </picture></a>&nbsp;&nbsp;<a href="https://www.npmjs.com/package/npm-script-lens"><picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-3-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-3-light.svg" />
@@ -449,7 +449,7 @@ tarball is reported with the reason, not fatal.
 <details>
 <summary><strong>Expand Landlock, seccomp-bpf, and fail-closed sandbox details</strong></summary>
 
-Static AST analysis cannot resolve runtime-decoded URLs, native `.node` addons, or multi-stage shell scripts. Opt-in `audit --trace` executes each package's install scripts inside a real Linux kernel sandbox (`src/sandbox-trace.py`) enforced by:
+Static AST analysis cannot resolve runtime-decoded URLs, native `.node` addons, or multi-stage shell scripts. Opt-in `audit --trace` executes each package's install scripts inside a real Linux kernel sandbox (compiled Rust binary `native/sandbox-trace`, bundled as `native/bin/sandbox-trace-linux-{x64,arm64}` on release tarballs, with no Python runtime dependency) enforced by:
 
 - **Landlock LSM** (ABI v1..v6+): confines filesystem writes to a disposable temporary workdir, mounts system and toolchain paths read-only, denies TCP bind/connect at ABI >= 4, and scopes IPC at ABI >= 6.
 - **seccomp-bpf** (`PR_SET_NO_NEW_PRIVS` + `SECCOMP_MODE_FILTER`): verifies syscall architecture (blocking 32-bit compat bypasses), blocks `io_uring_setup`/`ptrace`/raw sockets, denies IPv4/IPv6 `connect`/`bind`/`sendto`/`sendmsg` with `EACCES`, and traps `execve`, network, and write-intent syscalls.

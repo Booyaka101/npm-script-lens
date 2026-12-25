@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { parseSpec, computeScriptDiff, renderDiff, lineDiff } = require('../src/diff');
+const { parseSpec, computeScriptDiff, renderDiff, lineDiff } = require('../dist/diff');
 
 const pkg = (version, scripts = {}, hasGyp = false) => ({ name: 'demo', version, scripts, hasGyp });
 

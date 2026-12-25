@@ -1,8 +1,8 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { analyzePackage } = require('../src/analyzer');
-const { buildReport, buildAllowScripts } = require('../src/reporter');
+const { analyzePackage } = require('../dist/analyzer');
+const { buildReport, buildAllowScripts } = require('../dist/reporter');
 
 const pkg = (scripts, files = {}) => ({ name: 'x', version: '1.0.0', scripts, files: new Map(Object.entries(files)) });
 const analyze = (js) => analyzePackage(pkg({ install: 'node run.js' }, { 'run.js': js }))[0];
@@ -166,7 +166,7 @@ test('HIGH: credential store read next to network access (the worm shape)', () =
 });
 
 test('runtime scoring leaves credential + network alone: registry clients do exactly that', () => {
-  const { score } = require('../src/analyzer');
+  const { score } = require('../dist/analyzer');
   const sigs = new Set(['cred: .npmrc', 'net: require(\'https\')']);
   assert.strictEqual(score(sigs), 'HIGH');
   assert.strictEqual(score(sigs, { runtime: true }), 'MEDIUM');
@@ -278,7 +278,7 @@ test('nothing scripted means no paste block at all, and says to keep an existing
 });
 
 test('the HTML report follows the same two branches', () => {
-  const { buildHtml } = require('../src/reporter');
+  const { buildHtml } = require('../dist/reporter');
   const empty = buildHtml([{ name: 'clean', version: '1.0.0', rows: [] }], {});
   assert.ok(!empty.includes('"allowScripts": {}'), 'no empty block to copy');
   assert.ok(empty.includes('no <code>allowScripts</code> entries are needed'));

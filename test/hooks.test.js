@@ -18,11 +18,11 @@ const tar = require('tar-stream');
 const {
   parseJsonc, scanSurfaceText, scanProject, scanDepPackage, checkHooks,
   renderHooks, surfaceCaveats, hooksFindings, SURFACES, AUTO_EVENTS,
-} = require('../src/hooks');
+} = require('../dist/hooks');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
-const ACTION = path.join(ROOT, 'src', 'action.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
+const ACTION = path.join(ROOT, 'dist', 'action.js');
 let tmp, server, registryBase;
 
 function run(args, env = {}, entry = CLI) {
@@ -445,7 +445,7 @@ test('doctor: reports the open-time surface line', async () => {
 });
 
 test('completion: hooks command and its flags are offered', () => {
-  const { COMMANDS, FLAGS } = require('../src/completion');
+  const { COMMANDS, FLAGS } = require('../dist/completion');
   assert.ok(COMMANDS.includes('hooks'));
   assert.ok(FLAGS.includes('--fail-on'));
   assert.ok(FLAGS.includes('--deps'));

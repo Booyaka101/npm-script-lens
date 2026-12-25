@@ -18,10 +18,10 @@ const {
   formatSkillSummary,
   analyzeSkillContent,
   parseSkillFrontmatter,
-} = require('../src/skills');
+} = require('../dist/skills');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 
 function runCli(args, env = {}) {
   return new Promise((resolve) => {

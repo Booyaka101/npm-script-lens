@@ -7,7 +7,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseNpmrc, readSourceConfig, mergeNpmrc } = require('../src/npmrc');
+const { parseNpmrc, readSourceConfig, mergeNpmrc } = require('../dist/npmrc');
 
 let tmp;
 before(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lens-npmrc-')); });

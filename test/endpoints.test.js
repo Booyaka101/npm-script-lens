@@ -8,9 +8,9 @@ const {
   extractEndpointsFromTexts,
   collectLifecycleEndpoints,
   diffEndpoints,
-} = require('../src/endpoints');
-const { classifyIdentityChanges } = require('../src/trust');
-const { computeScriptDiff, renderDiff } = require('../src/diff');
+} = require('../dist/endpoints');
+const { classifyIdentityChanges } = require('../dist/trust');
+const { computeScriptDiff, renderDiff } = require('../dist/diff');
 
 test('stripComments removes comments while keeping string and template URLs', () => {
   const src = [

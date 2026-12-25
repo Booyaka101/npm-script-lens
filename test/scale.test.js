@@ -3,8 +3,8 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { runAudit } = require('../src/cli');
-const { buildAllowScripts, packageRisk } = require('../src/reporter');
+const { runAudit } = require('../dist/cli');
+const { buildAllowScripts, packageRisk } = require('../dist/reporter');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -35,8 +35,8 @@ test('npm pack ships exactly the runtime files', async () => {
       (err, out) => (err ? reject(err) : resolve(out)));
   });
   const files = JSON.parse(stdout)[0].files.map((f) => f.path);
-  for (const wanted of ['src/cli.js', 'src/analyzer.js', 'src/registry.js', 'src/reporter.js',
-    'src/action.js', 'action.yml', 'README.md', 'LICENSE', 'package.json']) {
+  for (const wanted of ['dist/cli.js', 'dist/analyzer.js', 'dist/registry.js', 'dist/reporter.js',
+    'dist/action.js', 'action.yml', 'README.md', 'LICENSE', 'package.json']) {
     assert.ok(files.includes(wanted), `${wanted} missing from pack`);
   }
   assert.ok(!files.some((f) => f.startsWith('test/') || f.startsWith('fixtures/') || f.startsWith('node_modules/')),

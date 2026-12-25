@@ -4,7 +4,7 @@
 // piped output is never touched.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { wrapReport, wrapLine, isProse, terminalWidth } = require('../src/format');
+const { wrapReport, wrapLine, isProse, terminalWidth } = require('../dist/format');
 
 const SENTENCE = 'the job declares no environment key so GitHub cannot require an approval before this publishes';
 

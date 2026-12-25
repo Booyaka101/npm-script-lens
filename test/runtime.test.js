@@ -5,14 +5,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { analyzeJs, score } = require('../src/analyzer');
-const { runtimeEntries, runtimeSignals, runtimePayloadFinding, gainedIocs, RUNTIME_MAX_FILES } = require('../src/runtime');
-const { computeRuntimeDiff } = require('../src/diff');
-const { buildReport, buildSarif, buildHtml } = require('../src/reporter');
+const { analyzeJs, score } = require('../dist/analyzer');
+const { runtimeEntries, runtimeSignals, runtimePayloadFinding, gainedIocs, RUNTIME_MAX_FILES } = require('../dist/runtime');
+const { computeRuntimeDiff } = require('../dist/diff');
+const { buildReport, buildSarif, buildHtml } = require('../dist/reporter');
 const { start } = require('../scripts/serve-bootstrap-fixtures');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 const PROJECT = path.join('fixtures', 'runtime', 'btree-project');
 
 let mock;

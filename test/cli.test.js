@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { collectNpmDeps } = require('../src/lockfiles');
+const { collectNpmDeps } = require('../dist/lockfiles');
 
 test('lockfile v3: dedup, scopes, aliases, skips root/workspaces/links; edges', () => {
   const { deps, edges } = collectNpmDeps({

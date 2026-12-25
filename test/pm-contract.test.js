@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { managerFor, managerById, MANAGERS, readAllowBuilds, readPermissions, inspectPnpmWorkspace } = require('../src/pm-contract');
+const { managerFor, managerById, MANAGERS, readAllowBuilds, readPermissions, inspectPnpmWorkspace } = require('../dist/pm-contract');
 
 const mkdir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lens-pm-'));
 const read = (dir, f) => fs.readFileSync(path.join(dir, f), 'utf8');

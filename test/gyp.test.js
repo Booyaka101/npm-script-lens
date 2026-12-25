@@ -7,9 +7,9 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { scanGyp, collectGypFindings, parseGyp, resolveInclude } = require('../src/gyp');
-const { computeScriptDiff, renderDiff } = require('../src/diff');
-const { analyzePackage, score } = require('../src/analyzer');
+const { scanGyp, collectGypFindings, parseGyp, resolveInclude } = require('../dist/gyp');
+const { computeScriptDiff, renderDiff } = require('../dist/diff');
+const { analyzePackage, score } = require('../dist/analyzer');
 
 const FIX = path.join(__dirname, '..', 'fixtures', 'gyp');
 const read = (name) => fs.readFileSync(path.join(FIX, name), 'utf8');

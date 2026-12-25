@@ -11,11 +11,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { collectNonRegistryDeps, classifySourceSpec } = require('../src/lockfiles');
-const { analyzeSources, checkSourceConfig, versionGte } = require('../src/sources');
+const { collectNonRegistryDeps, classifySourceSpec } = require('../dist/lockfiles');
+const { analyzeSources, checkSourceConfig, versionGte } = require('../dist/sources');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 const TRANSITIVE_FIXTURE = path.join(ROOT, 'fixtures', 'v12-git-transitive');
 const GIT_ROOT_FIXTURE = path.join(ROOT, 'fixtures', 'v12-git-root');
 const REMOTE_FIXTURE = path.join(ROOT, 'fixtures', 'v12-remote-tarball');
@@ -497,7 +497,7 @@ test('action e2e: sources-check mode fails with ::error and a ❌ summary on unc
   const { status, stdout } = await run(['sources-check'], {
     INPUT_PATH: TRANSITIVE_FIXTURE,
     GITHUB_STEP_SUMMARY: summaryFile,
-  }, path.join(ROOT, 'src', 'action.js'));
+  }, path.join(ROOT, 'dist', 'action.js'));
   assert.strictEqual(status, 1, stdout);
   assert.ok(stdout.includes('::error::'), stdout);
   assert.ok(stdout.includes('allow-git'), stdout);
@@ -513,7 +513,7 @@ test('action e2e: sources-check mode passes with a job-summary line when .npmrc 
   const { status, stdout } = await run(['sources-check'], {
     INPUT_PATH: dir,
     GITHUB_STEP_SUMMARY: summaryFile,
-  }, path.join(ROOT, 'src', 'action.js'));
+  }, path.join(ROOT, 'dist', 'action.js'));
   assert.strictEqual(status, 0, stdout);
   assert.ok(stdout.includes('1 git dep(s) (minimal allow-git=root)'), stdout);
   assert.ok(fs.readFileSync(summaryFile, 'utf8').includes('## ✅ npm v12 git/remote dependency check'));

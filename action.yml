@@ -136,7 +136,7 @@ runs:
         INPUT_MANIFEST_CHECK: ${{ inputs.manifest-check }}
         INPUT_MANIFEST_FILE: ${{ inputs.manifest-file }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
-      run: node "$GITHUB_ACTION_PATH/src/action.js"
+      run: node "$GITHUB_ACTION_PATH/dist/action.js"
     - name: Check npm v12 approve-scripts gaps
       # runs even when the audit step failed the job on fail-on-high
       if: ${{ always() && inputs.check-v12-gaps != 'false' }}
@@ -150,7 +150,7 @@ runs:
         major="$(npm --version 2>/dev/null | cut -d. -f1)"
         case "$major" in (''|*[!0-9]*) major=0;; esac
         if [ "$mode" = "true" ] || { [ "$mode" = "auto" ] && [ "$major" -ge 12 ]; }; then
-          node "$GITHUB_ACTION_PATH/src/action.js" v12-gaps
+          node "$GITHUB_ACTION_PATH/dist/action.js" v12-gaps
         else
           echo "Skipping npm v12 approve-scripts gap checks (npm major version $major, mode $mode)"
         fi
@@ -160,14 +160,14 @@ runs:
       shell: bash
       env:
         INPUT_PATH: ${{ inputs.path }}
-      run: node "$GITHUB_ACTION_PATH/src/action.js" ci-check
+      run: node "$GITHUB_ACTION_PATH/dist/action.js" ci-check
     - name: Check npm v12 git/remote dependency config
       # opt-in gate: git/remote deps vs the committed allow-git/allow-remote
       if: ${{ always() && inputs.sources-check == 'true' }}
       shell: bash
       env:
         INPUT_PATH: ${{ inputs.path }}
-      run: node "$GITHUB_ACTION_PATH/src/action.js" sources-check
+      run: node "$GITHUB_ACTION_PATH/dist/action.js" sources-check
     - name: Check the package manager's own cooldown setting
       # opt-in gate: the install-time cooldown vs the --cooldown CI enforces
       if: ${{ always() && inputs.cooldown-check == 'true' }}
@@ -175,7 +175,7 @@ runs:
       env:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
-      run: node "$GITHUB_ACTION_PATH/src/action.js" cooldown-check
+      run: node "$GITHUB_ACTION_PATH/dist/action.js" cooldown-check
     - name: Check the release workflow survives the npm token cliff
       # opt-in gate: publish paths that still rely on a long-lived token
       if: ${{ always() && inputs.publish-check == 'true' }}
@@ -183,7 +183,7 @@ runs:
       env:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
-      run: node "$GITHUB_ACTION_PATH/src/action.js" publish-check
+      run: node "$GITHUB_ACTION_PATH/dist/action.js" publish-check
     - name: Check for open-time execution entries
       # opt-in gate: folderOpen tasks and auto-firing Claude Code hooks
       if: ${{ always() && inputs.hooks-check == 'true' }}
@@ -191,7 +191,7 @@ runs:
       env:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
-      run: node "$GITHUB_ACTION_PATH/src/action.js" hooks-check
+      run: node "$GITHUB_ACTION_PATH/dist/action.js" hooks-check
     - name: Check for trust downgrades
       # opt-in gate: versions below their package's historical-max trust tier
       if: ${{ always() && inputs.trust-policy-check == 'true' }}
@@ -199,7 +199,7 @@ runs:
       env:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
-      run: node "$GITHUB_ACTION_PATH/src/action.js" trust-policy-check
+      run: node "$GITHUB_ACTION_PATH/dist/action.js" trust-policy-check
     - name: Check the install-script allowlist is in sync
       # opt-in cross-ecosystem drift gate (npm/pnpm/yarn/bun, auto-detected)
       if: ${{ always() && inputs.sync-check == 'true' }}
@@ -207,7 +207,7 @@ runs:
       env:
         INPUT_PATH: ${{ inputs.path }}
       run: |
-        if ! node "$GITHUB_ACTION_PATH/src/cli.js" sync --check --path "${INPUT_PATH:-.}"; then
+        if ! node "$GITHUB_ACTION_PATH/dist/cli.js" sync --check --path "${INPUT_PATH:-.}"; then
           echo "::error::install-script allowlist is out of sync with the lockfile. Run 'npx npm-script-lens sync --write' and commit the result"
           exit 1
         fi

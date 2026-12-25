@@ -10,8 +10,8 @@ const { spawn } = require('node:child_process');
 const tar = require('tar-stream');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
-const ACTION = path.join(ROOT, 'src', 'action.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
+const ACTION = path.join(ROOT, 'dist', 'action.js');
 let server, tmp, npm12, npm10;
 
 function makeTgz(entries) {

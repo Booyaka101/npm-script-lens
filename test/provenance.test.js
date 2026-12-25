@@ -13,7 +13,7 @@ const { spawn } = require('node:child_process');
 const tar = require('tar-stream');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 let server, tmp;
 const requests = [];
 
@@ -163,7 +163,7 @@ const writeProj = (name, mods) => {
 };
 
 test('normalizeRepo: scheme/git+/.git/subpath/scp forms all collapse to host/owner/repo', () => {
-  const { normalizeRepo } = require('../src/trust');
+  const { normalizeRepo } = require('../dist/trust');
   assert.strictEqual(normalizeRepo('git+https://github.com/acme/widget.git'), 'github.com/acme/widget');
   assert.strictEqual(normalizeRepo('https://github.com/acme/widget'), 'github.com/acme/widget');
   assert.strictEqual(normalizeRepo('https://github.com/acme/mono/tree/main/packages/widget'), 'github.com/acme/mono');
@@ -175,7 +175,7 @@ test('normalizeRepo: scheme/git+/.git/subpath/scp forms all collapse to host/own
 });
 
 test('resolveProvenance: SLSA identity resolved with the exact live field paths', async () => {
-  const { resolveProvenance } = require('../src/trust');
+  const { resolveProvenance } = require('../dist/trust');
   const p = await resolveProvenance('provpkg', '1.0.0');
   assert.deepStrictEqual(p, {
     present: true,
@@ -188,18 +188,18 @@ test('resolveProvenance: SLSA identity resolved with the exact live field paths'
 });
 
 test('resolveProvenance: 404 = no attestations = { present: false }, never an error', async () => {
-  const { resolveProvenance } = require('../src/trust');
+  const { resolveProvenance } = require('../dist/trust');
   assert.deepStrictEqual(await resolveProvenance('ghost', '9.9.9'), { present: false });
 });
 
 test('resolveProvenance: publish-only bundle and malformed base64 both degrade to identity-unavailable', async () => {
-  const { resolveProvenance } = require('../src/trust');
+  const { resolveProvenance } = require('../dist/trust');
   assert.deepStrictEqual(await resolveProvenance('pubonly', '1.0.0'), { present: true });
   assert.deepStrictEqual(await resolveProvenance('badb64', '1.0.0'), { present: true });
 });
 
 test('fetchTrust carries the identity, declaredRepository and provenanceOk; trustLabel prints it', async () => {
-  const { fetchTrust, trustLabel } = require('../src/trust');
+  const { fetchTrust, trustLabel } = require('../dist/trust');
   const t = await fetchTrust('provpkg', '1.0.0');
   assert.strictEqual(t.provenanceOk, true);
   assert.strictEqual(t.provenance.repository, 'github.com/acme/widget');
@@ -209,7 +209,7 @@ test('fetchTrust carries the identity, declaredRepository and provenanceOk; trus
 });
 
 test('trustLabel: identity unavailable and legacy boolean shapes', () => {
-  const { trustLabel } = require('../src/trust');
+  const { trustLabel } = require('../dist/trust');
   const base = { publishedAt: null, ageDays: null, weeklyDownloads: null, maintainers: null };
   assert.strictEqual(trustLabel({ ...base, provenance: { present: true }, provenanceOk: true }),
     'provenance ✓ (identity unavailable)');
@@ -220,7 +220,7 @@ test('trustLabel: identity unavailable and legacy boolean shapes', () => {
 });
 
 test('repo drift: different owner/repo notes both values; a monorepo subpath does NOT drift', async () => {
-  const { fetchTrust, driftNote } = require('../src/trust');
+  const { fetchTrust, driftNote } = require('../dist/trust');
   const drifted = await fetchTrust('driftpkg', '1.0.0');
   assert.strictEqual(driftNote(drifted),
     'provenance repo drift: package declares github.com/acme/widget, attestation names github.com/acme-labs/widget, likely a repo rename or transfer');
@@ -230,7 +230,7 @@ test('repo drift: different owner/repo notes both values; a monorepo subpath doe
 });
 
 test('identityChanges: workflow/ref moves, appear/disappear, and every not-comparable side', () => {
-  const { identityChanges } = require('../src/trust');
+  const { identityChanges } = require('../dist/trust');
   const a = { present: true, repository: 'github.com/acme/widget', workflow: 'w.yml', ref: 'refs/tags/v1', commit: 'aaa' };
   const b = { ...a, workflow: 'hotfix.yml', ref: 'refs/heads/main', commit: 'bbb' };
   assert.deepStrictEqual(identityChanges(a, b), [
@@ -246,8 +246,8 @@ test('identityChanges: workflow/ref moves, appear/disappear, and every not-compa
 });
 
 test('policy expectProvenance: match approves, mismatch and unresolvable never auto-approve, absent expectation unaffected', () => {
-  const { evaluate, DEFAULT_POLICY } = require('../src/policy');
-  const { packageRisk } = require('../src/reporter');
+  const { evaluate, DEFAULT_POLICY } = require('../dist/policy');
+  const { packageRisk } = require('../dist/reporter');
   const NOW = Date.UTC(2026, 7, 14);
   const pol = (expect) => ({
     autoApprove: { ...DEFAULT_POLICY.autoApprove, expectProvenance: expect },
@@ -275,9 +275,9 @@ test('policy expectProvenance: match approves, mismatch and unresolvable never a
 });
 
 test('repo drift never changes an auto-approval decision', async () => {
-  const { fetchTrust } = require('../src/trust');
-  const { evaluate, DEFAULT_POLICY } = require('../src/policy');
-  const { packageRisk } = require('../src/reporter');
+  const { fetchTrust } = require('../dist/trust');
+  const { evaluate, DEFAULT_POLICY } = require('../dist/policy');
+  const { packageRisk } = require('../dist/reporter');
   const pol = { autoApprove: { ...DEFAULT_POLICY.autoApprove }, waivers: {} };
   const R = (trust) => ({ name: 'p', version: '1.0.0', rows: [{ risk: 'LOW', signals: ['env: x'] }], trust });
   const drifted = evaluate(R(await fetchTrust('driftpkg', '1.0.0')), pol, packageRisk, Date.now());
@@ -286,7 +286,7 @@ test('repo drift never changes an auto-approval decision', async () => {
 });
 
 test('computeScriptDiff + renderDiff: the brief\'s worked example, and unchanged identity prints green', () => {
-  const { computeScriptDiff, renderDiff } = require('../src/diff');
+  const { computeScriptDiff, renderDiff } = require('../dist/diff');
   const mk = (version, provenance) => ({ name: 'widget', version, scripts: { install: 'node x' }, gypText: null, gypFindings: [], provenance });
   const base = { present: true, repository: 'github.com/acme/widget', workflow: '.github/workflows/release.yml', ref: 'refs/tags/v1.2.0', commit: 'aaa' };
   const next = { present: true, repository: 'github.com/acme/widget', workflow: '.github/workflows/hotfix.yml', ref: 'refs/heads/main', commit: 'bbb' };
@@ -351,7 +351,7 @@ test('audit --diff reports the identity move next to the gained-capabilities blo
 });
 
 test('SARIF: identity change is warning, repo drift is note, both rules declared', () => {
-  const { buildSarif } = require('../src/reporter');
+  const { buildSarif } = require('../dist/reporter');
   const results = [{
     name: 'provpkg',
     version: '1.1.0',

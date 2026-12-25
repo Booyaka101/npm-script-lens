@@ -8,11 +8,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const tar = require('tar-stream');
-const { parseDryRun, isCovered } = require('../src/review');
-const { commandEntryFiles } = require('../src/analyzer');
+const { parseDryRun, isCovered } = require('../dist/review');
+const { commandEntryFiles } = require('../dist/analyzer');
 
 const ROOT = path.join(__dirname, '..');
-const CLI = path.join(ROOT, 'src', 'cli.js');
+const CLI = path.join(ROOT, 'dist', 'cli.js');
 let server, tmp, fakeNpm12, failNpm, coveredNpm12;
 
 function makeTgz(entries) {
