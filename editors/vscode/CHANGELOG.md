@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0
+
+Tracks CLI 2.0.0 (strict TypeScript `src/` compiled to `dist/`, plus native Rust Linux `sandbox-trace` binary). Synced `src/pnpm-yaml.js` byte-identically from `dist/pnpm-yaml.js`. No extension UI changes.
+
 ## 1.20.1
 
 Tracks CLI 1.20.1, which keeps version-pinned `name@version` keys when pnpm

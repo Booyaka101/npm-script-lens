@@ -2,7 +2,7 @@
   "title": "npm-script-lens",
   "repo_slug": "npm-script-lens",
   "category": "SUPPLY CHAIN / SECURITY",
-  "meta_right": "v1.21.1 · NODE >= 18 · MIT",
+  "meta_right": "v2.0.0 · NODE >= 18 · MIT",
   "tagline": "Inspect install scripts, binding.gyp, and provenance before approving deps across npm, pnpm, yarn, and bun.",
   "schematic": "radar",
   "status": "ok",
@@ -14,7 +14,7 @@
   ],
   "buttons": [
     {"label": "QUICK START", "primary": true},
-    {"label": "RELEASE v1.21.1"},
+    {"label": "RELEASE v2.0.0"},
     {"label": "NPM PACKAGE"}
   ],
   "pipeline": [

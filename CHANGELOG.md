@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0 (2026-12-26)
+
+### Changed
+
+- **Strict TypeScript migration (`src/*.ts` -> `dist/*.js`, `tsconfig.json`):**
+  Renamed all 35 `src/**/*.js` modules to `src/**/*.ts` with `strict: true`, `target: ES2022`, `module: CommonJS`, and `newLine: lf` (zero `@ts-nocheck`/`@ts-ignore`/`@ts-expect-error` directives). Committed compiled `dist/` so the composite GitHub Action, Node 18/20.18/22, and zero-build checkouts run without a build step. Added `typescript@5.9.3` and `@types/node@24.10.1` (attested `undici-types@7.16.0` for `trust-policy-check` compliance).
+- **Entrypoint & packaging update (`package.json`, `action.yml`, workflows, `test/`, `editors/vscode`):**
+  Moved `bin`, `main`, `files`, workflows, VS Code extension sync/e2e/parity checks, and all 33 test suites from `src/*.js` to `dist/*.js`. Added `typecheck`, `build`, and `git diff --exit-code dist/` checks to CI.
+- **Native Rust Linux sandbox runner (`native/`, `src/sandbox-trace.ts`):**
+  Replaced `src/sandbox-trace.py` with the standalone Rust crate `npm-script-lens-sandbox-trace` (`serde_json` + Linux-only `libc = "0.2"`, `642,168 B` stripped LTO binary on Linux). `src/sandbox-trace.ts` resolves the binary via `helperPath`, `NPM_SCRIPT_LENS_SANDBOX_BIN`, `native/target/release/sandbox-trace`, or `native/bin/sandbox-trace-linux-<arch>`. Release CI bundles `linux-x64` and `linux-arm64` binaries into the npm tarball.
+
 ## 1.21.1 (2026-12-22)
 
 ### Fixed
