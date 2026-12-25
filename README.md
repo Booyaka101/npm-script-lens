@@ -23,7 +23,7 @@
 <p align="center">
   <a href="https://github.com/Booyaka101/npm-script-lens/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Booyaka101/npm-script-lens/ci.yml?branch=main&style=flat-square&label=ci&labelColor=181816&color=1f6f4a" /></a>
   <a href="https://www.npmjs.com/package/npm-script-lens"><img alt="npm version" src="https://img.shields.io/npm/v/npm-script-lens?style=flat-square&label=npm&labelColor=181816&color=c24d2c" /></a>
-  <img alt="Node >= 18" src="https://img.shields.io/badge/node-%3E%3D18-5c5a54?style=flat-square&labelColor=181816" />
+  <img alt="Node 18+" src="https://img.shields.io/badge/node-%3E%3D18-5c5a54?style=flat-square&labelColor=181816" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-5c5a54?style=flat-square&labelColor=181816" /></a>
 </p>
 
@@ -762,7 +762,7 @@ npm-script-lens doctor                                  # one line, with the con
 In the Action, opt in the same way as `sources-check`:
 
 ```yaml
-- uses: Booyaka101/npm-script-lens@v1
+- uses: Booyaka101/npm-script-lens@v2
   with:
     cooldown-check: 'true'
 ```
@@ -1177,7 +1177,7 @@ npx npm-script-lens hooks --json           # { findings, partial, caveats, deps 
 npx npm-script-lens hooks --sarif hooks.sarif   # rule hook-auto-run, anchored to the real file:line
 ```
 
-Two surfaces (one table row each in `src/hooks.js`, adding an editor is a
+Two surfaces (one table row each in `src/hooks.ts`, adding an editor is a
 one-file patch):
 
 - **`.vscode/tasks.json`**: any task whose `runOptions.runOn` is
@@ -1497,7 +1497,7 @@ Dependency lifecycle scripts are read, never executed.
 
 **Supported pnpm YAML formats, selectors, and conservative bounds.** The pnpm adapter is a
 dependency-free, line-preserving YAML reader and writer paired with a pnpm selector matcher
-(`src/pnpm-selectors.js`):
+(`src/pnpm-selectors.ts`):
 
 - `allowBuilds`: column-zero `allowBuilds:` blocks with bare or quoted package
   keys (`"@scope/pkg": true`, `'@scope/pkg': true`), literal `true`/`false`
@@ -1646,7 +1646,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: Booyaka101/npm-script-lens@v1
+      - uses: Booyaka101/npm-script-lens@v2
         with:
           path: '.'               # dir or lockfile; npm/yarn/pnpm auto-detected
           fail-on-high: 'true'    # exit 1 when a HIGH-risk script appears
@@ -1658,7 +1658,7 @@ The action writes the report to the job summary, comments on the PR (plain GitHu
 Optional inputs: `diff-base` (audit only packages added/upgraded vs a base lockfile, e.g. one extracted from the PR base branch), `check-v12-gaps` (`auto`/`true`/`false`, the [npm v12 approve-scripts bug check](#npm-v12-approve-scripts-bug-check), auto-enabled when the runner's npm is v12+), `ci-check` (`'true'` to enable, the [allow --ci-check](#ci-guard) gate as a fail-fast Action step: fails the job when the runner's npm is v12+, a workflow runs `npm install`, and `package.json` has no `allowScripts` block, before the missing block silently breaks a downstream install), `sources-check` (`'true'` to enable, fails the job when the lockfile contains [git or remote-URL dependencies](#git-and-remote-dependencies-the-other-two-npm-v12-flips) the committed `.npmrc` `allow-git`/`allow-remote` doesn't correctly cover: insufficient, over-permissive, and invalid values all fail, with an `::error` annotation and a job-summary line), `publish-check` (`'true'` to enable, fails the job when a [CI publish path still authenticates with a long-lived npm token](#publish-will-your-release-workflow-survive-january-2027), which loses direct publish around January 2027, or is BROKEN by setup-node < v7 writing a dummy `_authToken` via `registry-url`; `::error` annotation, a job-summary line naming the verdict, and a `publish-token-cliff`/`publish-oidc-broken` result merged into the audit's SARIF file), `hooks-check` (`'true'` to enable, fails the job when the working tree carries a HIGH [open-time execution entry](#hooks-what-runs-when-the-folder-is-opened): a `.vscode/tasks.json` folderOpen task or an auto-firing `.claude/settings.json` command hook, with an `::error` annotation, a job-summary section, and a `hook-auto-run` result merged into the audit's SARIF file), `sync-check` (`'true'`, fails the job when the install-script allowlist has drifted from the lockfile; cross-ecosystem, auto-detects npm/pnpm/yarn/bun), `trust-policy-check` (`'true'` to enable, fails the job when a locked version resolves [below the highest trust tier its package previously reached](#trust-the-downgrade-a-stolen-token-cannot-avoid), npm/cli#9242's downgrade gate; `::error` per finding, a job-summary section, a `trust-downgrade` result merged into the audit's SARIF file, and exclusions read from `trustPolicyExclude` in `script-lens.policy.json`; registry unreachable never fails the job), and `sarif-file` for code scanning alerts:
 
 ```yaml
-      - uses: Booyaka101/npm-script-lens@v1
+      - uses: Booyaka101/npm-script-lens@v2
         with:
           sarif-file: lens.sarif
       - uses: github/codeql-action/upload-sarif@v4
@@ -1676,7 +1676,7 @@ Optional inputs: `diff-base` (audit only packages added/upgraded vs a base lockf
 
 ```bash
 npm install --ignore-scripts
-node src/cli.js audit --path fixtures/demo --fail-on-high
+node dist/cli.js audit --path fixtures/demo --fail-on-high
 npm test        # analyzer/lockfile/reporter units, offline mock-registry tests,
                 # live acceptance against the real registry, and a full action
                 # dry-run against a local mock GitHub API
@@ -1700,7 +1700,7 @@ npx npm-script-lens doctor --json   # machine-readable, for scripts/CI
 
 `doctor` probes your local npm and reports each contract assumption: version, allowScripts enforcement, a parser self-test, a live dry-run shape check, and each npm-bug detector's upstream status, then **exits 1 on genuine drift** (an npm output shape this build no longer recognizes). In pnpm workspaces, `doctor` also warns on `allowBuilds` entries shadowed by `permissions.<pkg>.build` (recommending `npx npm-script-lens sync --write`) and surfaces malformed `pnpm-workspace.yaml` parse errors cleanly. Under the hood:
 
-- Every npm coupling lives in one file (`src/npm-contract.js`), a future npm change is a one-line patch, not a hunt.
+- Every npm coupling lives in one file (`src/npm-contract.ts`), a future npm change is a one-line patch, not a hunt.
 - `review` **warns loudly and falls back** instead of silently trusting an unfamiliar npm answer as "nothing pending".
 - A scheduled **npm-compat canary** (`.github/workflows/npm-compat.yml`) drives the *real* npm across `12`/`latest`/`next` on a matrix and goes red on drift, the tripwire the unit tests (which use stub npms) can't be.
 - The two npm-v12 approve-scripts bug detectors are **version-aware**: the report says which npm it checked and links each bug's upstream status, so a detector can't quietly outlive the bug it was written for.
@@ -1763,7 +1763,7 @@ The combination, **behavioral evidence** for the decision, in **every manager's*
 ## Get it
 
 - **CLI**: `npx npm-script-lens audit`, [npmjs.com/package/npm-script-lens](https://www.npmjs.com/package/npm-script-lens)
-- **GitHub Action**: `uses: Booyaka101/npm-script-lens@v1`, [releases](https://github.com/Booyaka101/npm-script-lens/releases)
+- **GitHub Action**: `uses: Booyaka101/npm-script-lens@v2`, [releases](https://github.com/Booyaka101/npm-script-lens/releases)
 - **VS Code extension**: inline install-script risk in `package.json`, [`editors/vscode`](editors/vscode)
 - **Neovim plugin**: `vim.diagnostic` on `package.json`, [`editors/nvim`](editors/nvim)
 - **MCP server** for AI agents: `npx npm-script-lens mcp`
