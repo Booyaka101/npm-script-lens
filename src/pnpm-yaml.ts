@@ -1,5 +1,5 @@
 // Dependency-free pnpm-workspace.yaml parser and comment/EOL-preserving writer
-// shared between the CLI (src/pm-contract.js) and the VS Code extension
+// shared between the CLI (src/pm-contract.ts) and the VS Code extension
 // (editors/vscode/src/pnpm-yaml.js, verified byte-identical by parity.test.js).
 import * as fs from 'node:fs';
 import * as path from 'node:path';

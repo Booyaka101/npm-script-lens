@@ -32,7 +32,7 @@ exports.editPnpmDecisionsText = editPnpmDecisionsText;
 exports.writePnpmDecisions = writePnpmDecisions;
 exports.writePnpmFull = writePnpmFull;
 // Dependency-free pnpm-workspace.yaml parser and comment/EOL-preserving writer
-// shared between the CLI (src/pm-contract.js) and the VS Code extension
+// shared between the CLI (src/pm-contract.ts) and the VS Code extension
 // (editors/vscode/src/pnpm-yaml.js, verified byte-identical by parity.test.js).
 const fs = require("node:fs");
 const path = require("node:path");
