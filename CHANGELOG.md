@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.1.0 (2026-12-26)
+
+### Added
+
+- **Root `package.json` lifecycle script detector (`v12-root-lifecycle`):**
+  Added root manifest inspection to `checkV12Gaps` (`audit --check-v12-gaps`, GitHub Action `v12-gaps`, JSON, SARIF, and `doctor`). In npm v12, `allowScripts` gates dependencies only, so bare `npm install` / `npm ci` still runs root `preinstall`, `install`, `postinstall`, `preprepare`, `prepare`, and `postprepare` scripts (plus an implicit `node-gyp rebuild` when a root `binding.gyp` exists without `install` or `preinstall`) unless `--ignore-scripts` is passed. Reuses `indexLocalDir` from `src/registry.ts` and `analyzePackage` from `src/analyzer.ts` to report exact risk levels and signals anchored to `package.json:<line>` (or `binding.gyp:1`), resolves workspace subdirectories to the lockfile root, skips non-npm lockfiles, strips leading UTF-8 BOMs, and keeps `warn` severity (exit `0`). Marked by design in `src/npm-contract.ts` so `doctor` displays its note cleanly.
+
+### Fixed
+
+- **README badge and stale references (#54):**
+  Fixed the mangled Node badge and stale v1/js references in `README.md`.
+
+### Changed
+
+- **Author and copyright metadata normalization (#55):**
+  Normalized author and copyright metadata to `Christo Bosch` across `package.json`, `LICENSE`, and `editors/vscode/LICENSE`.
+- **README telemetry refresh:**
+  Updated live README telemetry SVGs (`a712f06`).
+
 ## 2.0.0 (2026-12-26)
 
 ### Changed
