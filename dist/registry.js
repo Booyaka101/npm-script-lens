@@ -4,6 +4,7 @@ exports.REGISTRY = exports.LIFECYCLE = void 0;
 exports.fetchPackage = fetchPackage;
 exports.fetchPackument = fetchPackument;
 exports.loadLocalPackage = loadLocalPackage;
+exports.indexLocalDir = indexLocalDir;
 const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");

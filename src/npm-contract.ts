@@ -68,12 +68,13 @@ const SOURCES = {
   enforcedInNpm: 12,
 };
 
-// The two npm-v12 approve-scripts tooling bugs we detect, with their live
+// The npm-v12 approve-scripts tooling bugs and gaps we detect, with their live
 // upstream status. Findings and reports pull ref/status from here so they
 // self-document how current they are, the antidote to a detector quietly
 // outliving the bug it was written for. `fixedInNpm` stays null until a
-// maintainer confirms the exact npm version carrying the fix; doctor and the
-// gaps report surface that so nobody trusts a stale detector.
+// maintainer confirms the exact npm version carrying the fix (or when the
+// behavior is by design, noted via `note`); doctor and the gaps report surface
+// that so nobody trusts a stale detector.
 const DETECTORS = {
   optionalGap: {
     id: 'v12-optional-gap',
@@ -90,6 +91,16 @@ const DETECTORS = {
     issue: 'https://github.com/npm/cli/issues/9463',
     upstream: 'suggestion added upstream (npm/cli commit c14e87c)',
     fixedInNpm: null as string | null,
+  },
+  // By design in npm v12: allowScripts gates dependencies only, so a cloned
+  // repo's own root lifecycle scripts still run on `npm install` / `npm ci`
+  // unless --ignore-scripts is passed.
+  rootScripts: {
+    id: 'v12-root-lifecycle',
+    issue: 'https://github.blog/changelog/2026-07-08-npm-install-time-security-and-gat-bypass2fa-deprecation/',
+    upstream: 'by design in npm v12: allowScripts gates dependencies only, not root package.json',
+    fixedInNpm: null as string | null,
+    note: 'by design, not a bug; use --ignore-scripts on untrusted repos',
   },
   // allow-git=root wrongly rejected ROOT-level git deps in npm 11.12.1
   // ("Fetching non-root packages of type git have been disabled"), so any

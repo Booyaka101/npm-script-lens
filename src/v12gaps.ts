@@ -1,16 +1,27 @@
-// Detectors for two known npm v12 approve-scripts tooling bugs:
+// Detectors for npm v12 approve-scripts tooling bugs and coverage gaps:
 //  - npm/cli#9562: `npm approve-scripts --allow-scripts-pending` never surfaces
 //    optional dependencies, but `npm ci --strict-allow-scripts` rejects any
 //    optional dep with install scripts that is missing from allowScripts.
 //  - npm/cli#9463: `npm approve-scripts` errors with EGLOBAL in global-install
 //    contexts, so CI lines like `npm install -g pkg` have no approval path
 //    the working form is `npm install -g --allow-scripts=pkg pkg`.
+//  - Root package.json lifecycle scripts: allowScripts gates dependencies only,
+//    so npm v12 still runs a project's own preinstall/install/postinstall/
+//    preprepare/prepare/postprepare (and implicit root binding.gyp rebuilds)
+//    during `npm install` / `npm ci` without approval unless --ignore-scripts
+//    is passed.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { resolveLockfile } from './lockfiles';
-import { REGISTRY, LIFECYCLE } from './registry';
+import { REGISTRY, LIFECYCLE, indexLocalDir } from './registry';
+import { analyzePackage, type AnalysisRow, type RiskLevel } from './analyzer';
 import { npmFullVersion } from './review';
-import { DETECTORS, INERT_SKIP_FROM, skipsInertOptional } from './npm-contract';
+import { ALLOWSCRIPTS_FIELD, DETECTORS, INERT_SKIP_FROM, NPM_CMD, skipsInertOptional } from './npm-contract';
+
+// Lifecycle scripts npm runs for the root package.json on bare `npm install`
+// and `npm ci` (deps from the registry skip prepare/preprepare/postprepare,
+// which is why registry.ts LIFECYCLE keeps the three install-time hooks only).
+const ROOT_LIFECYCLE = [...LIFECYCLE, 'preprepare', 'prepare', 'postprepare'];
 
 interface VersionMeta {
   scripts?: Record<string, unknown>;
@@ -51,6 +62,9 @@ interface V12Finding {
   script: string;
   file?: string;
   line?: number;
+  risk?: RiskLevel;
+  signals?: string[];
+  fingerprint?: string;
   fix: string;
   issue: string;
   upstream: string;
@@ -303,6 +317,146 @@ async function checkEglobal(target: string, { concurrency = 6 }: { concurrency?:
   return findings.sort((a, b) => (a.file || '').localeCompare(b.file || '') || (a.line || 0) - (b.line || 0) || a.package.localeCompare(b.package));
 }
 
+// --- check 3: root package.json lifecycle scripts (ungated by allowScripts) --
+
+// Locate line numbers for direct keys inside the top-level "scripts" object in
+// package.json using a string-aware brace scan so braces inside commands or
+// matching keys under "dependencies" do not skew anchors.
+function rootScriptsLineMap(raw: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  let line = 1;
+  let depth = 0;
+  let scriptsDepth: number | null = null;
+  let expectKey = false;
+  let pendingKey: string | null = null;
+  let sawColon = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '\n') { line++; continue; }
+    if (ch === '"') {
+      const startLine = line;
+      let val = '';
+      i++;
+      while (i < raw.length) {
+        const c = raw[i];
+        if (c === '\\') { val += raw[i + 1] ?? ''; i += 2; continue; }
+        if (c === '"') break;
+        if (c === '\n') line++;
+        val += c;
+        i++;
+      }
+      if (expectKey && !sawColon) {
+        pendingKey = val;
+        if (scriptsDepth !== null && depth === scriptsDepth && !(val in out)) out[val] = startLine;
+        expectKey = false;
+      }
+      continue;
+    }
+    if (/\s/.test(ch)) continue;
+    if (ch === ':') { sawColon = true; continue; }
+    if (ch === '{') {
+      if (depth === 1 && pendingKey === 'scripts' && sawColon) scriptsDepth = depth + 1;
+      depth++;
+      expectKey = true;
+      pendingKey = null;
+      sawColon = false;
+      continue;
+    }
+    if (ch === '}') {
+      if (scriptsDepth !== null && depth === scriptsDepth) scriptsDepth = null;
+      depth--;
+      expectKey = false;
+      pendingKey = null;
+      sawColon = false;
+      continue;
+    }
+    if (ch === ',') {
+      expectKey = depth >= 1;
+      pendingKey = null;
+      sawColon = false;
+    }
+  }
+  return out;
+}
+
+const rootScriptsFix = (row: AnalysisRow, npmVersion: string | null, implicitGyp: boolean): string => {
+  const cmd = row.command.length > 80 ? `${row.command.slice(0, 77)}...` : row.command;
+  const kind = implicitGyp && row.script === 'install'
+    ? 'implicit node-gyp rebuild from root binding.gyp'
+    : `root package.json "${row.script}" script (\`${cmd}\`)`;
+  const signals = row.signals.length > 0 ? ` Signals: ${row.signals.join('; ')}.` : '';
+  return `Runs without ${ALLOWSCRIPTS_FIELD} gating in npm v12: ${kind} (${row.risk}).${signals}`
+    + ` ${ALLOWSCRIPTS_FIELD} covers dependencies only, so review before running \`npm install\` or \`npm ci\`,`
+    + ` or pass \`${NPM_CMD.ignoreScriptsFlag}\` on untrusted repos.`
+    + ` Checked against npm ${npmVersion || 'version unknown'}.`;
+};
+
+// Check 3, lifecycle scripts in the scanned project's own root package.json
+// (plus an implicit root binding.gyp rebuild). Workspaces and sub-packages
+// resolve to the lockfile's root directory rather than the subdirectory; when
+// no lockfile exists, the target directory itself is inspected.
+async function checkRootScripts(
+  target: string,
+  { npmVersion }: { npmVersion?: string | null } = {},
+): Promise<V12Finding[]> {
+  let projectDir: string;
+  try {
+    const { path: lockPath, type } = resolveLockfile(target);
+    if (type !== 'npm') return [];
+    projectDir = path.dirname(lockPath);
+  } catch {
+    const resolved = path.resolve(target);
+    if (!fs.existsSync(resolved)) return [];
+    projectDir = fs.statSync(resolved).isDirectory() ? resolved : path.dirname(resolved);
+  }
+  const pkgPath = path.join(projectDir, 'package.json');
+  let raw: string;
+  let pkg: { name?: unknown; version?: unknown; scripts?: unknown };
+  try {
+    raw = fs.readFileSync(pkgPath, 'utf8').replace(/^\uFEFF/, '');
+    pkg = JSON.parse(raw) as { name?: unknown; version?: unknown; scripts?: unknown };
+  } catch { return []; }
+  const allScripts: Record<string, string> = {};
+  if (pkg.scripts && typeof pkg.scripts === 'object' && !Array.isArray(pkg.scripts)) {
+    for (const [k, v] of Object.entries(pkg.scripts as Record<string, unknown>)) {
+      if (typeof v === 'string') allScripts[k] = v;
+    }
+  }
+  const scripts: Record<string, string> = {};
+  for (const k of ROOT_LIFECYCLE) {
+    if (typeof allScripts[k] === 'string' && allScripts[k].trim().length > 0) scripts[k] = allScripts[k];
+  }
+  const hasGyp = fs.existsSync(path.join(projectDir, 'binding.gyp'));
+  const implicitGyp = hasGyp && !scripts.install && !scripts.preinstall;
+  if (implicitGyp) scripts.install = 'node-gyp rebuild';
+  if (Object.keys(scripts).length === 0) return [];
+  const localNpm = npmVersion === undefined ? await npmFullVersion(projectDir) : npmVersion;
+  const pkgName = typeof pkg.name === 'string' && pkg.name.trim() ? pkg.name.trim() : path.basename(projectDir);
+  const pkgVersion = typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : undefined;
+  const { files } = indexLocalDir(projectDir, 400);
+  const rows = analyzePackage({ name: pkgName, version: pkgVersion, scripts, allScripts, files });
+  rows.sort((a, b) => ROOT_LIFECYCLE.indexOf(a.script) - ROOT_LIFECYCLE.indexOf(b.script));
+  const scriptLines = rootScriptsLineMap(raw);
+  return rows.map((row) => {
+    const isGyp = implicitGyp && row.script === 'install';
+    return {
+      id: DETECTORS.rootScripts.id,
+      severity: 'warn',
+      package: pkgName,
+      version: pkgVersion,
+      script: isGyp ? 'install (implicit node-gyp rebuild)' : row.script,
+      file: isGyp ? 'binding.gyp' : 'package.json',
+      line: isGyp ? 1 : (scriptLines[row.script] || 1),
+      risk: row.risk,
+      signals: row.signals,
+      fingerprint: `${DETECTORS.rootScripts.id}:${pkgName}:${row.script}`,
+      fix: rootScriptsFix(row, localNpm, implicitGyp),
+      issue: DETECTORS.rootScripts.issue,
+      upstream: DETECTORS.rootScripts.upstream,
+    };
+  });
+}
+
 async function checkV12Gaps(
   target: string,
   { log = () => {} }: { log?: (msg: string) => void } = {},
@@ -313,18 +467,21 @@ async function checkV12Gaps(
   // (PR #9597), so it must not be a second, racing `npm --version` spawn.
   const npmVersion = await npmFullVersion(projectDir);
   const npmMajor = npmVersion ? parseInt(npmVersion.split('.')[0], 10) : null;
-  const [optional, eglobal] = await Promise.all([
-    checkOptionalGap(target, { npmVersion }), checkEglobal(target),
+  const [optional, eglobal, rootScripts] = await Promise.all([
+    checkOptionalGap(target, { npmVersion }),
+    checkEglobal(target),
+    checkRootScripts(target, { npmVersion }),
   ]);
-  const findings = [...optional, ...eglobal];
-  log(`v12 gap check: ${optional.length} optional-dep gap(s), ${eglobal.length} EGLOBAL-prone global install(s)`
+  const findings = [...optional, ...eglobal, ...rootScripts];
+  log(`v12 gap check: ${optional.length} optional-dep gap(s), ${eglobal.length} EGLOBAL-prone global install(s), ${rootScripts.length} root lifecycle script(s)`
     + ` (local npm ${npmVersion === null ? 'version unknown' : `v${npmVersion}`}`
     + `${skipsInertOptional(npmVersion) ? '; carries the npm/cli#9562 inert-optional fix, so inert optional deps are not reported' : ''})`);
   return { findings, npmMajor, npmVersion };
 }
 
 export {
-  checkV12Gaps, checkOptionalGap, checkEglobal, collectOptionalDeps,
+  checkV12Gaps, checkOptionalGap, checkEglobal, checkRootScripts, collectOptionalDeps,
   globalNpmInstalls, splitSpec, workflowFiles, platformAllows, isInertHere,
+  rootScriptsLineMap, ROOT_LIFECYCLE,
 };
 export type { VersionMeta, LockPackageEntry, LockfileDoc, OptionalDep, V12Finding, GlobalInstallHit };
