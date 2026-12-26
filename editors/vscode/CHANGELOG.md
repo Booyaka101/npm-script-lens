@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.0
+
+Tracks CLI 2.1.0 (`v12-root-lifecycle` detector for root `package.json` lifecycle scripts in `audit --check-v12-gaps`, plus #54 and #55 metadata/README fixes). No extension UI changes.
+
 ## 2.0.0
 
 Tracks CLI 2.0.0 (strict TypeScript `src/` compiled to `dist/`, plus native Rust Linux `sandbox-trace` binary). Synced `src/pnpm-yaml.js` byte-identically from `dist/pnpm-yaml.js`. No extension UI changes.

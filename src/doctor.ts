@@ -362,9 +362,11 @@ function addContractSummary(add: AddCheck): void {
   add('assumed contract', 'info',
     `field=${ALLOWSCRIPTS_FIELD} · dry-run=\`npm ${DRY_RUN_ARGS.join(' ')}\` · key=${UNREVIEWED_KEY} · min npm=v${MIN_ALLOWSCRIPTS_NPM}`);
   for (const d of Object.values(DETECTORS) as Array<{ id: string; issue: string; upstream: string; fixedInNpm?: string | null; note?: string }>) {
-    add(`detector ${d.id}`, 'info', `${d.issue}, ${d.upstream}`
-      + (d.fixedInNpm ? ` (fixed in npm v${d.fixedInNpm}${d.note ? `; ${d.note}` : ''})`
-        : ' (fixed-version not yet pinned, verify against your npm)'));
+    const status = d.fixedInNpm
+      ? ` (fixed in npm v${d.fixedInNpm}${d.note ? `; ${d.note}` : ''})`
+      : d.note ? ` (${d.note})`
+        : ' (fixed-version not yet pinned, verify against your npm)';
+    add(`detector ${d.id}`, 'info', `${d.issue}, ${d.upstream}${status}`);
   }
 }
 

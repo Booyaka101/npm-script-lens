@@ -234,5 +234,5 @@ function loadLocalPackage(
   return { name, version, scripts, allScripts, bin, files, skipped, capped, implicitGyp };
 }
 
-export { fetchPackage, fetchPackument, loadLocalPackage, LIFECYCLE, REGISTRY };
+export { fetchPackage, fetchPackument, loadLocalPackage, indexLocalDir, LIFECYCLE, REGISTRY };
 export type { PackageResult, Packument, PackumentVersionDoc };

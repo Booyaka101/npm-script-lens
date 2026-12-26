@@ -47,10 +47,11 @@ inputs:
     default: script-lens.json
   check-v12-gaps:
     description: >-
-      Check for npm v12 approve-scripts bugs: optional deps with install
-      scripts missing from allowScripts (npm/cli#9562) and EGLOBAL-prone
-      global installs in workflows (npm/cli#9463). 'auto' runs when the
-      runner's npm is v12+; 'true'/'false' force.
+      Check for npm v12 approve-scripts bugs and gaps: optional deps with
+      install scripts missing from allowScripts (npm/cli#9562), EGLOBAL-prone
+      global installs in workflows (npm/cli#9463), and root package.json
+      lifecycle scripts that run without allowScripts gating. 'auto' runs when
+      the runner's npm is v12+; 'true'/'false' force.
     default: 'auto'
   ci-check:
     description: >-

@@ -1,6 +1,6 @@
 {
   "name": "npm-script-lens",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "See what an install script actually does before you approve it: behavioral analysis, binding.gyp inspection and resolved provenance identity for npm 12 allowScripts, pnpm allowBuilds and permissions, yarn and bun",
   "license": "MIT",
   "author": "Christo Bosch <cbosch101@gmail.com>",

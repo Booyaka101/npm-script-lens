@@ -465,9 +465,10 @@ function writeSarif(results: AuditResult[], target: string, file: string, findin
 
 const failCount = (results: AuditResult[]): number => results.filter((r) => r.malicious || packageRisk(r) === 'HIGH').length;
 
-// --check-v12-gaps: only the two npm v12 approve-scripts bug detectors
-// (npm/cli#9562 optional-dep gap, npm/cli#9463 EGLOBAL), same output surfaces
-// as a full audit: Markdown, --json, --sarif, --out.
+// --check-v12-gaps: npm v12 approve-scripts bug and gap detectors
+// (npm/cli#9562 optional-dep gap, npm/cli#9463 EGLOBAL, root package.json
+// lifecycle scripts), same output surfaces as a full audit: Markdown, --json,
+// --sarif, --out.
 async function v12GapsAction(opts: CliOpts): Promise<void> {
   const { findings, npmMajor, npmVersion } = await checkV12Gaps(opts.path, { log: (m: string) => process.stderr.write(`${m}\n`) });
   const output = opts.json ? JSON.stringify({ findings }, null, 2) : buildGapsReport(findings, { npmMajor, npmVersion });
@@ -2045,7 +2046,7 @@ if (require.main === module) {
     .option('--cooldown [hours]', `exit 1 if any dependency version was published less than N hours ago (default ${COOLDOWN_HOURS}). npm worms are typically caught within hours, so declining to install first sits out the event`)
     .option('--cooldown-allow <pkg...>', 'exempt packages from --cooldown, by name or name@version')
     .option('--cooldown-config', `also reconcile the package manager's own cooldown setting (${cooldownKeyList()}) against what --cooldown enforces in CI; exits 1 on MISSING, UNIT-SUSPECT or DRIFT`)
-    .option('--check-v12-gaps', 'run only the npm v12 approve-scripts bug detectors: optional deps missing from allowScripts (npm/cli#9562) and EGLOBAL-prone global installs in CI workflows (npm/cli#9463)')
+    .option('--check-v12-gaps', 'run only the npm v12 approve-scripts bug and gap detectors: optional deps missing from allowScripts (npm/cli#9562), EGLOBAL-prone global installs in CI workflows (npm/cli#9463), and root package.json lifecycle scripts')
     .option('--fail-on-downgrade', 'exit 1 if any package resolves below the highest trust tier it previously reached (trusted publisher > provenance > none, npm/cli#9242); policy trustPolicy: "no-downgrade" runs the same check without changing the exit code')
     .option('--fail-on-runtime-bootstrap', 'exit 1 if any package\'s install-time code fetches or installs another JavaScript runtime (bun, deno), the ChainDrop pattern; policy runtimeBootstrapPolicy: "fail" arms the same gate from the policy file')
     .option('--runtime', 'also read the code each package runs when required (main, exports, bin) and report RUNTIME_PAYLOAD: C2 endpoints, exfil endpoints, node started on a bundled file, or an obfuscator.io string-array payload, the btree pattern. Downloads every tarball')

@@ -100,6 +100,8 @@ export interface GapFinding {
   script?: string;
   file?: string;
   line?: number;
+  risk?: string;
+  signals?: string[];
   fix: string;
   fingerprint?: string;
 }
@@ -366,8 +368,8 @@ function buildReport(results: AuditResult[], { note }: { note?: string } = {}): 
   return lines.join('\n');
 }
 
-// npm v12 approve-scripts gap findings (from src/v12gaps.js):
-// [{ id, severity, package, version?, script?, file?, line?, fix }]
+// npm v12 approve-scripts gap findings (from src/v12gaps.ts):
+// [{ id, severity, package, version?, script?, file?, line?, risk?, signals?, fix }]
 const GAP_RULES = {
   'v12-optional-gap': {
     id: 'v12-optional-gap',
@@ -377,18 +379,25 @@ const GAP_RULES = {
     id: 'v12-eglobal-risk',
     text: 'CI workflow installs a package with install scripts globally without --allow-scripts: npm approve-scripts fails with EGLOBAL in global contexts (npm/cli#9463)',
   },
+  'v12-root-lifecycle': {
+    id: 'v12-root-lifecycle',
+    text: 'Root package.json defines a lifecycle script (or root binding.gyp) that npm v12 runs during npm install / npm ci without allowScripts gating (allowScripts covers dependencies only)',
+  },
 };
 
 function buildGapsReport(findings: GapFinding[], { npmMajor = null, npmVersion = null }: { npmMajor?: number | null; npmVersion?: string | null } = {}): string {
   const lines = ['# npm v12 approve-scripts gap check', ''];
-  lines.push('Checks for two known npm v12 tooling bugs: optional dependencies with install scripts that '
+  lines.push('Checks for two known npm v12 tooling bugs and one coverage gap: optional dependencies with install scripts that '
     + '`npm approve-scripts` never surfaces but `npm ci --strict-allow-scripts` rejects '
-    + '([npm/cli#9562](https://github.com/npm/cli/issues/9562)), and global installs in CI where '
-    + '`approve-scripts` fails with EGLOBAL ([npm/cli#9463](https://github.com/npm/cli/issues/9463)).', '');
+    + '([npm/cli#9562](https://github.com/npm/cli/issues/9562)), global installs in CI where '
+    + '`approve-scripts` fails with EGLOBAL ([npm/cli#9463](https://github.com/npm/cli/issues/9463)), '
+    + 'and lifecycle scripts in the root `package.json` (`preinstall`, `install`, `postinstall`, `preprepare`, `prepare`, `postprepare`, '
+    + 'or an implicit root `binding.gyp` rebuild) that npm v12 runs without `allowScripts` gating.', '');
   const shownVersion = npmVersion || (npmMajor === null ? null : `${npmMajor}.x`);
   lines.push(`_Checked against your local npm ${shownVersion === null ? '(version could not be determined)' : `v${shownVersion}`}. `
-    + 'These detectors track specific npm bugs. Follow each linked issue for current upstream status, '
-    + 'since a fixed npm can make a detector obsolete._', '');
+    + 'The first two detectors track specific npm bugs (follow each linked issue for current upstream status, '
+    + 'since a fixed npm can make a detector obsolete); the root lifecycle check reports npm v12 behavior by design '
+    + '(`allowScripts` gates dependencies only)._', '');
   lines.push(`_npm/cli#9562 (optional deps) was fixed by [PR #9597](https://github.com/npm/cli/pull/9597), `
     + `\`--strict-allow-scripts\` skips **inert** optional dependencies from npm **${INERT_SKIP_FROM.npm11}** `
     + `(and **${INERT_SKIP_FROM.npm12}** on the v12 line). `
@@ -398,7 +407,8 @@ function buildGapsReport(findings: GapFinding[], { npmMajor = null, npmVersion =
     + '_', '');
   if (findings.length === 0) {
     lines.push('🟢 **No gaps found**. Every optional dependency with install scripts is covered by '
-      + '`allowScripts`, and no CI workflow installs a scripted package globally without `--allow-scripts`.');
+      + '`allowScripts`, no CI workflow installs a scripted package globally without `--allow-scripts`, '
+      + 'and the root `package.json` defines no install/prepare lifecycle scripts (or root `binding.gyp`).');
   } else {
     lines.push(`🟠 **${findings.length} gap(s) found.**`, '');
     lines.push('| check | package | where | fix |', '|---|---|---|---|');
