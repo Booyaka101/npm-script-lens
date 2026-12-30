@@ -1,28 +1,14 @@
 'use strict';
 const http = require('node:http');
-const zlib = require('node:zlib');
+const { makeTgz, makeTgzEntries } = require('./tgz');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
-const tar = require('tar-stream');
 
 let server;
 const requests = [];
 
-function makeTgz(entries) {
-  return new Promise((resolve, reject) => {
-    const pack = tar.pack();
-    for (const [name, content] of Object.entries(entries)) pack.entry({ name }, content);
-    pack.finalize();
-    const gz = zlib.createGzip();
-    const chunks = [];
-    pack.pipe(gz);
-    gz.on('data', (c) => chunks.push(c));
-    gz.on('end', () => resolve(Buffer.concat(chunks)));
-    gz.on('error', reject);
-  });
-}
-
 before(async () => {
+  const huge = 'x'.repeat(2 * 1024 * 1024 + 1);
   const tarballs = {
     '/mock-gyp.tgz': await makeTgz({
       'package/package.json': JSON.stringify({ name: 'mock-gyp', version: '1.0.0' }),
@@ -38,8 +24,26 @@ before(async () => {
       'package/bin/crc.njs': '#!/usr/bin/env node\n',
       'package/logo.png': '\x89PNG',
       'package/LICENSE': 'MIT',
+      'package/EMPTY': '',
       'package/dist/huge.js': 'x'.repeat(2 * 1024 * 1024 + 1),
     }),
+    '/dotslash.tgz': await makeTgz({
+      './package/package.json': JSON.stringify({ name: 'dotslash', version: '1.0.0', scripts: { postinstall: 'node post.js' } }),
+      './package/post.js': 'require("https").get("https://x.io");',
+    }),
+    '/bad.tgz': Buffer.from('not a gzip stream'),
+    '/edge.tgz': makeTgzEntries([
+      ['package/package.json', JSON.stringify({ name: 'edge', version: '1.0.0', scripts: { postinstall: 'node a.js' } })],
+      ['package/a.js', 'console.log(1);'],
+      ['package/a.js', huge],
+      ['package/b.js', huge],
+      ['package/b.js', 'console.log(2);'],
+      ['package/bin/tool', '#!/usr/bin/env node\n'],
+      ['package/bin/tool', 'plain text'],
+      ['package/dir/../norm.js', 'console.log(3);'],
+      ['package/../outside.js', 'console.log(4);'],
+      ['package/contig.js', 'console.log(5);', '7'],
+    ]),
   };
   server = http.createServer((req, res) => {
     requests.push(req.url);
@@ -58,6 +62,12 @@ before(async () => {
       '/override/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node registry-copy.js' },
         dist: { tarball: `http://127.0.0.1:${port}/override.tgz` } },
       '/shebang/1.0.0': { version: '1.0.0', scripts: {}, dist: { tarball: `http://127.0.0.1:${port}/shebang.tgz` } },
+      '/dotslash/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node post.js' },
+        dist: { tarball: `http://127.0.0.1:${port}/dotslash.tgz` } },
+      '/bad/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node post.js' },
+        dist: { tarball: `http://127.0.0.1:${port}/bad.tgz` } },
+      '/edge/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node a.js' },
+        dist: { tarball: `http://127.0.0.1:${port}/edge.tgz` } },
     }[req.url];
     if (!doc) return res.writeHead(404).end('{}');
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(doc));
@@ -116,6 +126,21 @@ test('the tarball index keeps #! scripts whatever their name, and names the file
   const pkg = await fetchPackage('shebang', '1.0.0', { forceTarball: true });
   assert.deepStrictEqual([...pkg.files.keys()].sort(), ['bin/crc.njs', 'bin/tool', 'package.json']);
   assert.deepStrictEqual(pkg.skipped, ['dist/huge.js']);
+});
+
+test('the tarball index strips leading ./package/ prefixes and rejects corrupt gzip', async () => {
+  const { fetchPackage } = require('../dist/registry');
+  const pkg = await fetchPackage('dotslash', '1.0.0');
+  assert.deepStrictEqual([...pkg.files.keys()].sort(), ['package.json', 'post.js']);
+  await assert.rejects(() => fetchPackage('bad', '1.0.0'));
+});
+
+test('tarball index handles duplicate overwrites, normalized paths, and contiguous files', async () => {
+  const { fetchPackage } = require('../dist/registry');
+  const pkg = await fetchPackage('edge', '1.0.0');
+  assert.deepStrictEqual([...pkg.files.keys()].sort(), ['b.js', 'contig.js', 'norm.js', 'package.json']);
+  assert.strictEqual(pkg.files.get('b.js'), 'console.log(2);');
+  assert.deepStrictEqual(pkg.skipped, ['a.js']);
 });
 
 test('the offline index keeps the same files as the tarball index', () => {

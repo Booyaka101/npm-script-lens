@@ -8,24 +8,9 @@
 //   NPM_SCRIPT_LENS_REGISTRY=<url> node dist/cli.js audit --json --path fixtures/bootstrap/chaindrop-shape
 //   NPM_SCRIPT_LENS_REGISTRY=<url> node dist/cli.js diff btree-good@1.0.0 btree-good@1.0.1 --runtime
 const http = require('node:http');
-const zlib = require('node:zlib');
-const tar = require('tar-stream');
+const { makeTgz } = require('../test/tgz');
 const BOOTSTRAP = require('../fixtures/bootstrap/payloads').SHAPES;
 const RUNTIME = require('../fixtures/runtime/payloads').SHAPES;
-
-function makeTgz(entries) {
-  return new Promise((resolve, reject) => {
-    const pack = tar.pack();
-    for (const [name, content] of Object.entries(entries)) pack.entry({ name }, content);
-    pack.finalize();
-    const gz = zlib.createGzip();
-    const chunks = [];
-    pack.pipe(gz);
-    gz.on('data', (c) => chunks.push(c));
-    gz.on('end', () => resolve(Buffer.concat(chunks)));
-    gz.on('error', reject);
-  });
-}
 
 // Build every version doc + tarball once, keyed by request path. v.manifest
 // carries main/exports/bin into both the version doc and package.json.

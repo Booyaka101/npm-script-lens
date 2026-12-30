@@ -7,14 +7,13 @@
 // tarball scan against a mock registry (zero real network), and the Action's
 // hooks-check mode.
 const http = require('node:http');
-const zlib = require('node:zlib');
+const { makeTgz } = require('./tgz');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const tar = require('tar-stream');
 const {
   parseJsonc, scanSurfaceText, scanProject, scanDepPackage, checkHooks,
   renderHooks, surfaceCaveats, hooksFindings, SURFACES, AUTO_EVENTS,
@@ -48,20 +47,6 @@ function mkProj(name, files) {
     fs.writeFileSync(p, body);
   }
   return dir;
-}
-
-function makeTgz(entries) {
-  return new Promise((resolve, reject) => {
-    const pack = tar.pack();
-    for (const [name, content] of Object.entries(entries)) pack.entry({ name }, content);
-    pack.finalize();
-    const gz = zlib.createGzip();
-    const chunks = [];
-    pack.pipe(gz);
-    gz.on('data', (c) => chunks.push(c));
-    gz.on('end', () => resolve(Buffer.concat(chunks)));
-    gz.on('error', reject);
-  });
 }
 
 // The worked example, exactly as the fixtures the 2026 campaigns shipped them.
