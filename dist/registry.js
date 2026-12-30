@@ -73,13 +73,14 @@ async function downloadTarball(url) {
         const files = new Map();
         const skipped = new Set();
         const gunzip = zlib.createGunzip();
+        const src = node_stream_1.Readable.fromWeb(body);
         let settled = false;
         const fail = (err) => {
             if (settled)
                 return;
             settled = true;
+            src.destroy();
             gunzip.destroy();
-            body.cancel().catch(() => { });
             reject(err);
         };
         const parser = new tar.Parser({
@@ -140,7 +141,7 @@ async function downloadTarball(url) {
             }
         });
         // Node's Readable.pipe accepts node-tar's Minipass-style writable Parser.
-        node_stream_1.Readable.fromWeb(body)
+        src
             .on('error', fail)
             .pipe(gunzip)
             .on('error', fail)
