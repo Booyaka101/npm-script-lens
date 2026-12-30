@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.0.0 (2026-12-30)
+
+### Breaking Changes
+
+- **Require Node.js `>=22` (`package.json`, `ci.yml`, `README.md`):**
+  Drops Node 18 and 20 (both end-of-life) to upgrade `tar` to `8.2.2`.
+
+### Changed
+
+- **Zero-dependency `node-tar` 8 (`src/registry.ts`, `package.json`):**
+  Upgraded `tar` from `^7.5.24` to `8.2.2` (zero runtime dependencies, SLSA v1 provenance, clears all 33 open `node-tar` 7.x Dependabot alerts; locked dependency count drops from 13 to 8). Rewrote `downloadTarball()` on top of `tar.entries()`, keeping explicit `zlib.createGunzip()`, `ContiguousFile` handling, path normalization, traversal skipping, duplicate-overwrite semantics, and stream cleanup.
+
+### Fixed
+
+- **CodeQL alerts (7/7):**
+  - Replaced single-occurrence `.replace('/', '%2f')` with `.replace(/\//g, '%2f')` in `src/trust.ts`, `src/v12gaps.ts`, `src/registry.ts`, and `src/mcp.ts`.
+  - Escaped backslashes before pipes in table error cells (`src/cli.ts`).
+  - Switched VS Code extension `runCli()` from `cp.exec` string concatenation to `cp.execFile` with explicit argv and passed `--path .` with `opts.cwd` (`editors/vscode/src/extension.js`).
+  - Tightened URL line assertion in `test/format.test.js` to exact trimmed equality.
+
 ## 2.1.1 (2026-12-30)
 
 ### Changed
