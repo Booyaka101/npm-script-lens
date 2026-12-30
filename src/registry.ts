@@ -88,33 +88,65 @@ async function fetchOk(url: string, timeoutMs: number, attempt = 0): Promise<Res
 // size cap, so a missing entry point can say why.
 async function downloadTarball(url: string): Promise<{ files: Map<string, string>; skipped: string[] }> {
   const res = await fetchOk(url, 120000);
+  if (!res.body) throw new Error(`Empty response body for ${url}`);
+  const body = res.body;
   return new Promise((resolve, reject) => {
     const files = new Map<string, string>();
-    const skipped: string[] = [];
+    const skipped = new Set<string>();
+    const gunzip = zlib.createGunzip();
     let settled = false;
     const fail = (err: unknown): void => {
       if (settled) return;
       settled = true;
+      gunzip.destroy();
+      body.cancel().catch(() => {});
       reject(err);
     };
     const parser = new tar.Parser({
       onReadEntry(entry: tar.ReadEntry): void {
-        const p = entry.path.replace(/^(?:\.\/)+/, '').replace(/^[^/]+\//, '');
-        const isFile = entry.type === 'File';
+        const rel = entry.path.replace(/^(?:\.\/)+/, '');
+        if (!rel || rel.startsWith('/') || rel === '..' || rel.startsWith('../')) {
+          entry.resume();
+          return;
+        }
+        const p = path.posix.normalize(rel.replace(/^[^/]+\//, ''));
+        // node-tar unpack treats ContiguousFile ('7') identically to File ('0'/'\0')
+        // and refuses entries that traverse above the extraction root.
+        const isFile = entry.type === 'File' || entry.type === 'ContiguousFile';
+        if (!isFile || !p || p === '.' || p === '..' || p.startsWith('../') || p.startsWith('/')) {
+          entry.resume();
+          return;
+        }
         const text = TEXT_FILE.test(p) || isSkillFile(p);
         const fits = entry.size <= MAX_FILE_BYTES;
-        if (isFile && !fits) skipped.push(p);
-        let keep = isFile && fits;
-        const chunks: Buffer[] = [];
-        if (keep) {
-          entry.on('data', (chunk: Buffer) => {
-            if (keep && !text && chunks.length === 0 && !isScript(chunk)) keep = false;
-            if (keep) chunks.push(chunk);
-          });
-          entry.on('end', () => {
-            if (keep && (text || chunks.length > 0)) files.set(p, Buffer.concat(chunks).toString('utf8'));
-          });
+        if (!fits) {
+          files.delete(p);
+          skipped.add(p);
+          entry.resume();
+          return;
         }
+        let keep = true;
+        const chunks: Buffer[] = [];
+        entry.on('error', fail);
+        entry.on('data', (chunk: Buffer) => {
+          if (keep && !text && chunks.length === 0 && !isScript(chunk)) {
+            keep = false;
+            files.delete(p);
+            skipped.delete(p);
+          }
+          if (keep) chunks.push(chunk);
+        });
+        entry.on('end', () => {
+          if (keep) {
+            if (text || chunks.length > 0) {
+              skipped.delete(p);
+              files.set(p, Buffer.concat(chunks).toString('utf8'));
+            } else {
+              files.delete(p);
+              skipped.delete(p);
+            }
+          }
+        });
         entry.resume();
       },
     });
@@ -122,13 +154,13 @@ async function downloadTarball(url: string): Promise<{ files: Map<string, string
     parser.on('end', () => {
       if (!settled) {
         settled = true;
-        resolve({ files, skipped });
+        resolve({ files, skipped: [...skipped] });
       }
     });
     // Node's Readable.pipe accepts node-tar's Minipass-style writable Parser.
-    Readable.fromWeb(res.body as WebReadableStream)
+    Readable.fromWeb(body as WebReadableStream)
       .on('error', fail)
-      .pipe(zlib.createGunzip())
+      .pipe(gunzip)
       .on('error', fail)
       .pipe(parser as unknown as NodeJS.WritableStream);
   });

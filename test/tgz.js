@@ -29,17 +29,21 @@ function ustarHeader(name, size, type = '0') {
   return buf;
 }
 
-function makeTgz(entries) {
+function makeTgzEntries(entries) {
   const parts = [];
-  for (const [name, content] of Object.entries(entries)) {
+  for (const [name, content, type = '0'] of entries) {
     const data = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
-    parts.push(ustarHeader(name, data.length));
+    parts.push(ustarHeader(name, data.length, type));
     parts.push(data);
     const rem = data.length % 512;
     if (rem) parts.push(Buffer.alloc(512 - rem));
   }
   parts.push(Buffer.alloc(1024));
-  return Promise.resolve(zlib.gzipSync(Buffer.concat(parts)));
+  return zlib.gzipSync(Buffer.concat(parts));
 }
 
-module.exports = { makeTgz };
+function makeTgz(entries) {
+  return Promise.resolve(makeTgzEntries(Object.entries(entries)));
+}
+
+module.exports = { makeTgz, makeTgzEntries };

@@ -1,6 +1,6 @@
 'use strict';
 const http = require('node:http');
-const { makeTgz } = require('./tgz');
+const { makeTgz, makeTgzEntries } = require('./tgz');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 
@@ -8,6 +8,7 @@ let server;
 const requests = [];
 
 before(async () => {
+  const huge = 'x'.repeat(2 * 1024 * 1024 + 1);
   const tarballs = {
     '/mock-gyp.tgz': await makeTgz({
       'package/package.json': JSON.stringify({ name: 'mock-gyp', version: '1.0.0' }),
@@ -31,6 +32,18 @@ before(async () => {
       './package/post.js': 'require("https").get("https://x.io");',
     }),
     '/bad.tgz': Buffer.from('not a gzip stream'),
+    '/edge.tgz': makeTgzEntries([
+      ['package/package.json', JSON.stringify({ name: 'edge', version: '1.0.0', scripts: { postinstall: 'node a.js' } })],
+      ['package/a.js', 'console.log(1);'],
+      ['package/a.js', huge],
+      ['package/b.js', huge],
+      ['package/b.js', 'console.log(2);'],
+      ['package/bin/tool', '#!/usr/bin/env node\n'],
+      ['package/bin/tool', 'plain text'],
+      ['package/dir/../norm.js', 'console.log(3);'],
+      ['package/../outside.js', 'console.log(4);'],
+      ['package/contig.js', 'console.log(5);', '7'],
+    ]),
   };
   server = http.createServer((req, res) => {
     requests.push(req.url);
@@ -53,6 +66,8 @@ before(async () => {
         dist: { tarball: `http://127.0.0.1:${port}/dotslash.tgz` } },
       '/bad/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node post.js' },
         dist: { tarball: `http://127.0.0.1:${port}/bad.tgz` } },
+      '/edge/1.0.0': { version: '1.0.0', scripts: { postinstall: 'node a.js' },
+        dist: { tarball: `http://127.0.0.1:${port}/edge.tgz` } },
     }[req.url];
     if (!doc) return res.writeHead(404).end('{}');
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(doc));
@@ -118,6 +133,14 @@ test('the tarball index strips leading ./package/ prefixes and rejects corrupt g
   const pkg = await fetchPackage('dotslash', '1.0.0');
   assert.deepStrictEqual([...pkg.files.keys()].sort(), ['package.json', 'post.js']);
   await assert.rejects(() => fetchPackage('bad', '1.0.0'));
+});
+
+test('tarball index handles duplicate overwrites, normalized paths, and contiguous files', async () => {
+  const { fetchPackage } = require('../dist/registry');
+  const pkg = await fetchPackage('edge', '1.0.0');
+  assert.deepStrictEqual([...pkg.files.keys()].sort(), ['b.js', 'contig.js', 'norm.js', 'package.json']);
+  assert.strictEqual(pkg.files.get('b.js'), 'console.log(2);');
+  assert.deepStrictEqual(pkg.skipped, ['a.js']);
 });
 
 test('the offline index keeps the same files as the tarball index', () => {
