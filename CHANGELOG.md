@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.1 (2026-12-30)
+
+### Changed
+
+- **Match npm's tarball parser (`src/registry.ts`, `package.json`):**
+  Switched in-memory tarball reading from `tar-stream` to `node-tar` (`tar@^7.5.24`, Node `>=18`, dual CommonJS/ESM, SLSA v1 provenance) so registry tarball indexing matches npm's extraction behavior. Also handles `ContiguousFile` (`7`) entries, normalizes entry paths (stripping leading `./` and the top-level directory while skipping parent traversals), enforces last-entry-wins semantics across duplicate paths (including oversized and non-shebang overwrites), rejects empty responses and corrupt gzip streams cleanly, and replaces `tar-stream` in test helpers with a shared zero-dependency ustar packer (`test/tgz.js`). Net -6 installed packages.
+
 ## 2.1.0 (2026-12-26)
 
 ### Added
