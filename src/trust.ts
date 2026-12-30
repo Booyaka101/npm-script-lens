@@ -121,7 +121,7 @@ const SLSA_PREDICATE = 'https://slsa.dev/provenance/v1';
 async function resolveProvenance(name: string, version: string): Promise<ProvenanceInfo | null> {
   let doc: AttestationDoc;
   try {
-    doc = (await getJson(`${REGISTRY}/-/npm/v1/attestations/${name.replace('/', '%2f')}@${encodeURIComponent(version)}`)) as AttestationDoc;
+    doc = (await getJson(`${REGISTRY}/-/npm/v1/attestations/${name.replace(/\//g, '%2f')}@${encodeURIComponent(version)}`)) as AttestationDoc;
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     return /HTTP 404 /.test(msg) ? { present: false } : null;

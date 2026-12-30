@@ -15,7 +15,7 @@
   },
   "main": "dist/cli.js",
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "files": [
     "dist",
@@ -78,7 +78,7 @@
     "acorn-loose": "^8.4.0",
     "acorn-walk": "^8.3.0",
     "commander": "^13.1.0",
-    "tar": "^7.5.24"
+    "tar": "8.2.2"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

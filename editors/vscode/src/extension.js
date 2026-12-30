@@ -52,12 +52,26 @@ function config() {
 
 // --- shelling out ----------------------------------------------------------
 
+const WIN_SHIMS = new Set(['npx', 'npm', 'pnpm', 'yarn']);
+
 function runCli(args, cwd) {
   const { command } = config();
+  const parts = command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || ['npx', 'npm-script-lens'];
+  const bin = parts[0].replace(/^["']|["']$/g, '');
+  const baseArgs = parts.slice(1).map((p) => p.replace(/^["']|["']$/g, ''));
+  const argv = [...baseArgs, ...args];
+  const opts = { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true };
+  const isWinShim = process.platform === 'win32' && (WIN_SHIMS.has(bin.toLowerCase()) || /\.(cmd|bat)$/i.test(bin));
+  const file = isWinShim && !/\.(cmd|bat)$/i.test(bin) ? `${bin}.cmd` : bin;
   return new Promise((resolve) => {
-    cp.exec(`${command} ${args.join(' ')}`, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+    const done = (err, stdout, stderr) => {
       resolve({ code: err ? (err.code || 1) : 0, stdout: stdout || '', stderr: stderr || '' });
-    });
+    };
+    if (isWinShim) {
+      cp.execFile(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', file, ...argv], opts, done);
+    } else {
+      cp.execFile(file, argv, opts, done);
+    }
   });
 }
 
@@ -186,7 +200,7 @@ async function audit(cwd) {
   const { trust } = config();
   // --path pins the audit to this project. Without it the CLI defaults to the
   // cwd, and a cwd holding no lockfile now audits every project underneath.
-  const args = ['audit', '--json', '--path', JSON.stringify(cwd)];
+  const args = ['audit', '--json', '--path', '.'];
   if (!trust) args.push('--no-trust');
   const { stdout, stderr, code } = await runCli(args, cwd);
   const parsed = core.parseAudit(stdout);

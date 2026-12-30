@@ -23,7 +23,7 @@
 <p align="center">
   <a href="https://github.com/Booyaka101/npm-script-lens/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Booyaka101/npm-script-lens/ci.yml?branch=main&style=flat-square&label=ci&labelColor=181816&color=1f6f4a" /></a>
   <a href="https://www.npmjs.com/package/npm-script-lens"><img alt="npm version" src="https://img.shields.io/npm/v/npm-script-lens?style=flat-square&label=npm&labelColor=181816&color=c24d2c" /></a>
-  <img alt="Node 18+" src="https://img.shields.io/badge/node-%3E%3D18-5c5a54?style=flat-square&labelColor=181816" />
+  <img alt="Node 22+" src="https://img.shields.io/badge/node-%3E%3D22-5c5a54?style=flat-square&labelColor=181816" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-5c5a54?style=flat-square&labelColor=181816" /></a>
 </p>
 
@@ -145,7 +145,7 @@ Two real `diff` outputs (sourced from the examples below): an install script and
   <img alt="npm-script-lens measured telemetry" src=".github/assets/metrics-light.svg" width="100%" />
 </picture>
 
-Numbers reflect measured runs documented in this README (`fixtures/demo` with 39 locked packages in ~5s, the 746-package web3 tree with 22,570 JS files scanned under `--runtime` in 20s returning 0 HIGH and 12 MEDIUM) and `package.json` (`engines.node >= 18`, 5 runtime dependencies). Live npm weekly downloads and the latest GitHub release tag refresh automatically via [`.github/workflows/readme-telemetry.yml`](.github/workflows/readme-telemetry.yml).
+Numbers reflect measured runs documented in this README (`fixtures/demo` with 39 locked packages in ~5s, the 746-package web3 tree with 22,570 JS files scanned under `--runtime` in 20s returning 0 HIGH and 12 MEDIUM) and `package.json` (`engines.node >= 22`, 5 runtime dependencies). Live npm weekly downloads and the latest GitHub release tag refresh automatically via [`.github/workflows/readme-telemetry.yml`](.github/workflows/readme-telemetry.yml).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
@@ -1683,7 +1683,7 @@ npm test        # analyzer/lockfile/reporter units, offline mock-registry tests,
                 # dry-run against a local mock GitHub API
 ```
 
-Node.js ≥ 18 (uses global `fetch`). No paid APIs: the public npm registry, plus the free OSV.dev and npm downloads APIs for trust enrichment (`--no-trust` or `--offline` to skip).
+Node.js ≥ 22 (uses global `fetch` and `node-tar` 8). No paid APIs: the public npm registry, plus the free OSV.dev and npm downloads APIs for trust enrichment (`--no-trust` or `--offline` to skip).
 
 </details>
 

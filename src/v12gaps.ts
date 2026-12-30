@@ -81,7 +81,7 @@ interface GlobalInstallHit {
 // otherwise.
 async function versionMeta(name: string, version: string): Promise<VersionMeta | null> {
   try {
-    const res = await fetch(`${REGISTRY}/${name.replace('/', '%2f')}/${encodeURIComponent(version)}`, {
+    const res = await fetch(`${REGISTRY}/${name.replace(/\//g, '%2f')}/${encodeURIComponent(version)}`, {
       signal: AbortSignal.timeout(30000),
       headers: { accept: 'application/json' },
     });

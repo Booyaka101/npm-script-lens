@@ -68,85 +68,45 @@ async function downloadTarball(url) {
     const res = await fetchOk(url, 120000);
     if (!res.body)
         throw new Error(`Empty response body for ${url}`);
-    const body = res.body;
-    return new Promise((resolve, reject) => {
-        const files = new Map();
-        const skipped = new Set();
-        const gunzip = zlib.createGunzip();
-        const src = node_stream_1.Readable.fromWeb(body);
-        let settled = false;
-        const fail = (err) => {
-            if (settled)
-                return;
-            settled = true;
-            src.destroy();
-            gunzip.destroy();
-            reject(err);
-        };
-        const parser = new tar.Parser({
-            onReadEntry(entry) {
-                const rel = entry.path.replace(/^(?:\.\/)+/, '');
-                if (!rel || rel.startsWith('/') || rel === '..' || rel.startsWith('../')) {
-                    entry.resume();
-                    return;
-                }
-                const p = path.posix.normalize(rel.replace(/^[^/]+\//, ''));
-                // node-tar unpack treats ContiguousFile ('7') identically to File ('0'/'\0')
-                // and refuses entries that traverse above the extraction root.
-                const isFile = entry.type === 'File' || entry.type === 'ContiguousFile';
-                if (!isFile || !p || p === '.' || p === '..' || p.startsWith('../') || p.startsWith('/')) {
-                    entry.resume();
-                    return;
-                }
-                const text = TEXT_FILE.test(p) || isSkillFile(p);
-                const fits = entry.size <= MAX_FILE_BYTES;
-                if (!fits) {
-                    files.delete(p);
-                    skipped.add(p);
-                    entry.resume();
-                    return;
-                }
-                let keep = true;
-                const chunks = [];
-                entry.on('error', fail);
-                entry.on('data', (chunk) => {
-                    if (keep && !text && chunks.length === 0 && !isScript(chunk)) {
-                        keep = false;
-                        files.delete(p);
-                        skipped.delete(p);
-                    }
-                    if (keep)
-                        chunks.push(chunk);
-                });
-                entry.on('end', () => {
-                    if (keep) {
-                        if (text || chunks.length > 0) {
-                            skipped.delete(p);
-                            files.set(p, Buffer.concat(chunks).toString('utf8'));
-                        }
-                        else {
-                            files.delete(p);
-                            skipped.delete(p);
-                        }
-                    }
-                });
-                entry.resume();
-            },
-        });
-        parser.on('error', fail);
-        parser.on('end', () => {
-            if (!settled) {
-                settled = true;
-                resolve({ files, skipped: [...skipped] });
+    const files = new Map();
+    const skipped = new Set();
+    const src = node_stream_1.Readable.fromWeb(res.body);
+    const gunzip = zlib.createGunzip();
+    src.on('error', (err) => gunzip.destroy(err));
+    const stream = node_stream_1.Readable.toWeb(src.pipe(gunzip));
+    try {
+        for await (const entry of tar.entries(stream)) {
+            const rel = entry.path.replace(/^(?:\.\/)+/, '');
+            if (!rel || rel.startsWith('/') || rel === '..' || rel.startsWith('../'))
+                continue;
+            const p = path.posix.normalize(rel.replace(/^[^/]+\//, ''));
+            // node-tar unpack treats ContiguousFile ('7') identically to File ('0'/'\0')
+            // and refuses entries that traverse above the extraction root.
+            const isFile = entry.type === 'File' || entry.type === 'ContiguousFile';
+            if (!isFile || !p || p === '.' || p === '..' || p.startsWith('../') || p.startsWith('/'))
+                continue;
+            if (entry.size > MAX_FILE_BYTES) {
+                files.delete(p);
+                skipped.add(p);
+                continue;
             }
-        });
-        // Node's Readable.pipe accepts node-tar's Minipass-style writable Parser.
-        src
-            .on('error', fail)
-            .pipe(gunzip)
-            .on('error', fail)
-            .pipe(parser);
-    });
+            const text = TEXT_FILE.test(p) || isSkillFile(p);
+            const bytes = Buffer.from(await entry.bytes());
+            if (text || (bytes.length > 0 && isScript(bytes))) {
+                skipped.delete(p);
+                files.set(p, bytes.toString('utf8'));
+            }
+            else {
+                files.delete(p);
+                skipped.delete(p);
+            }
+        }
+    }
+    finally {
+        src.destroy();
+        gunzip.destroy();
+    }
+    return { files, skipped: [...skipped] };
 }
 // The whole packument for one name: every version doc plus per-version publish
 // times. One GET, shared by trust enrichment (fetchTrust) and the
@@ -161,7 +121,7 @@ async function fetchPackument(name) {
 // implicit node-gyp builds too).
 const normalizeBin = (bin, name) => (typeof bin === 'string' ? { [name.split('/').pop()]: bin } : (bin || {}));
 async function fetchPackage(name, version, { forceTarball = false } = {}) {
-    const meta = (await fetchOk(`${REGISTRY}/${name.replace('/', '%2f')}/${encodeURIComponent(version)}`, 30000)
+    const meta = (await fetchOk(`${REGISTRY}/${name.replace(/\//g, '%2f')}/${encodeURIComponent(version)}`, 30000)
         .then((r) => r.json()));
     let scripts = pickLifecycle(meta.scripts);
     let allScripts = meta.scripts || {};

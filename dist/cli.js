@@ -163,7 +163,7 @@ async function auditOne(dep, ctx) {
         return (ctx.runtime || trace) ? { rows, pkg } : { rows };
     }
     catch (err) {
-        return { error: errorOrValue(err).replace(/\|/g, '\\|') };
+        return { error: errorOrValue(err).replace(/\\/g, '\\\\').replace(/\|/g, '\\|') };
     }
 }
 // runtimeSignals() for one name@version, cached (byFile as entries).
