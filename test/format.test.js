@@ -48,7 +48,7 @@ test('glyph prefixes are measured in columns, not code units', () => {
 test('a word longer than the width gets its own line rather than being broken', () => {
   const url = 'https://github.blog/changelog/2026-07-31-restricting-npm-bypass-2fa-granular-access-tokens/';
   const out = wrapLine(`see ${url} for the announcement text`, 40).split('\n');
-  assert.ok(out.some((l) => l.includes(url)), 'url must survive intact');
+  assert.ok(out.some((l) => l.trim() === url), 'url must survive intact');
 });
 
 test('isProse rejects diffs, JSON, tables, aligned rows and short lines', () => {

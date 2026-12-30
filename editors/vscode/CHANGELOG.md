@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.0
+
+Tracks CLI 3.0.0 (requires Node.js `>=22`, upgrades CLI tarball parser to zero-dependency `node-tar` 8.2.2) and switches `runCli()` from `cp.exec` string concatenation to `cp.execFile` with explicit argv (`--path .` and `opts.cwd`).
+
 ## 2.1.1
 
 Tracks CLI 2.1.1 (switches CLI tarball parsing from `tar-stream` to `node-tar` to match npm's extraction behavior). No extension UI changes.

@@ -56,7 +56,7 @@ const TOOLS = [
 async function auditPackageTool({ name, version }) {
     let resolvedVersion = version;
     if (!resolvedVersion) {
-        const res = await fetch(`${registry_1.REGISTRY}/${name.replace('/', '%2f')}/latest`, {
+        const res = await fetch(`${registry_1.REGISTRY}/${name.replace(/\//g, '%2f')}/latest`, {
             signal: AbortSignal.timeout(30000), headers: { accept: 'application/json' },
         });
         if (!res.ok)

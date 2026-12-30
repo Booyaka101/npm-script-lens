@@ -40,7 +40,7 @@ exports.ROOT_LIFECYCLE = ROOT_LIFECYCLE;
 // otherwise.
 async function versionMeta(name, version) {
     try {
-        const res = await fetch(`${registry_1.REGISTRY}/${name.replace('/', '%2f')}/${encodeURIComponent(version)}`, {
+        const res = await fetch(`${registry_1.REGISTRY}/${name.replace(/\//g, '%2f')}/${encodeURIComponent(version)}`, {
             signal: AbortSignal.timeout(30000),
             headers: { accept: 'application/json' },
         });

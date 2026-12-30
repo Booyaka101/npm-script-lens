@@ -312,7 +312,7 @@ async function auditOne(dep: Dep, ctx: AuditContext): Promise<AuditOneResult> {
     if (cache && !trace) cacheSet(dep.name, cacheVer, rows);
     return (ctx.runtime || trace) ? { rows, pkg } : { rows };
   } catch (err) {
-    return { error: errorOrValue(err).replace(/\|/g, '\\|') };
+    return { error: errorOrValue(err).replace(/\\/g, '\\\\').replace(/\|/g, '\\|') };
   }
 }
 
