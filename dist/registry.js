@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
 const node_stream_1 = require("node:stream");
-const tar = require("tar-stream");
+const tar = require("tar");
 const REGISTRY = process.env.NPM_SCRIPT_LENS_REGISTRY || 'https://registry.npmjs.org';
 exports.REGISTRY = REGISTRY;
 // What npm actually runs when installing a dependency from the registry
@@ -69,32 +69,51 @@ async function downloadTarball(url) {
     return new Promise((resolve, reject) => {
         const files = new Map();
         const skipped = [];
-        const extract = tar.extract();
-        extract.on('entry', (header, stream, next) => {
-            const p = header.name.replace(/^[^/]+\//, '');
-            const text = TEXT_FILE.test(p) || isSkillFile(p);
-            const fits = (header.size ?? 0) <= MAX_FILE_BYTES;
-            if (header.type === 'file' && !fits)
-                skipped.push(p);
-            let keep = fits && (text || header.type === 'file');
-            const chunks = [];
-            stream.on('data', (c) => {
-                const chunk = c;
-                if (keep && !text && chunks.length === 0 && !isScript(chunk))
-                    keep = false;
-                if (keep)
-                    chunks.push(chunk);
-            });
-            stream.on('end', () => {
-                if (keep)
-                    files.set(p, Buffer.concat(chunks).toString('utf8'));
-                next();
-            });
-            stream.resume();
+        let settled = false;
+        const fail = (err) => {
+            if (settled)
+                return;
+            settled = true;
+            reject(err);
+        };
+        const parser = new tar.Parser({
+            onReadEntry(entry) {
+                const p = entry.path.replace(/^(?:\.\/)+/, '').replace(/^[^/]+\//, '');
+                const isFile = entry.type === 'File';
+                const text = TEXT_FILE.test(p) || isSkillFile(p);
+                const fits = entry.size <= MAX_FILE_BYTES;
+                if (isFile && !fits)
+                    skipped.push(p);
+                let keep = isFile && fits;
+                const chunks = [];
+                if (keep) {
+                    entry.on('data', (chunk) => {
+                        if (keep && !text && chunks.length === 0 && !isScript(chunk))
+                            keep = false;
+                        if (keep)
+                            chunks.push(chunk);
+                    });
+                    entry.on('end', () => {
+                        if (keep && (text || chunks.length > 0))
+                            files.set(p, Buffer.concat(chunks).toString('utf8'));
+                    });
+                }
+                entry.resume();
+            },
         });
-        extract.on('finish', () => resolve({ files, skipped }));
-        extract.on('error', reject);
-        node_stream_1.Readable.fromWeb(res.body).pipe(zlib.createGunzip()).on('error', reject).pipe(extract);
+        parser.on('error', fail);
+        parser.on('end', () => {
+            if (!settled) {
+                settled = true;
+                resolve({ files, skipped });
+            }
+        });
+        // Node's Readable.pipe accepts node-tar's Minipass-style writable Parser.
+        node_stream_1.Readable.fromWeb(res.body)
+            .on('error', fail)
+            .pipe(zlib.createGunzip())
+            .on('error', fail)
+            .pipe(parser);
     });
 }
 // The whole packument for one name: every version doc plus per-version publish

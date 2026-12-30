@@ -43,9 +43,28 @@ test('every runtime dependency runs on the Node floor we advertise', () => {
     + 'Pin them back or raise engines.node to match.');
 });
 
+function hasCjsEntry(manifest, pkgDir) {
+  if (manifest.type !== 'module') return true;
+  const exp = manifest.exports;
+  if (!exp || typeof exp !== 'object') return false;
+  const root = exp['.'] || exp;
+  const req = root && typeof root === 'object' ? root.require : null;
+  const target = typeof req === 'string' ? req : (req && typeof req === 'object' ? req.default : null);
+  if (typeof target !== 'string') return false;
+  if (target.endsWith('.cjs')) return true;
+  const scopePkg = path.join(pkgDir, path.dirname(target), 'package.json');
+  if (fs.existsSync(scopePkg)) {
+    const scoped = JSON.parse(fs.readFileSync(scopePkg, 'utf8'));
+    if (scoped.type === 'commonjs') return true;
+  }
+  return false;
+}
+
 test('no runtime dependency is ESM-only while the entrypoint is CommonJS', () => {
   assert.strictEqual(pkg.type, undefined, 'this package is CommonJS; update this test if that changes');
-  const esm = manifests.filter(({ installed }) => installed && installed.type === 'module').map((m) => m.name);
+  const esm = manifests
+    .filter(({ name, installed }) => installed && !hasCjsEntry(installed, path.join(ROOT, 'node_modules', name)))
+    .map((m) => m.name);
   assert.deepStrictEqual(esm, [],
     'require() of an ESM-only dependency needs require(esm), which silently raises the real floor to '
     + 'Node 20.19/22.12 whatever engines.node says. Pin it back or convert the CLI to ESM.');

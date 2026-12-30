@@ -6,9 +6,8 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const zlib = require('node:zlib');
+const { makeTgz } = require('./tgz');
 const { spawn } = require('node:child_process');
-const tar = require('tar-stream');
 const {
   discoverPackageSkills,
   readPnpmSkillConfig,
@@ -39,19 +38,9 @@ function runCli(args, env = {}) {
 }
 
 function makeTarball(entries) {
-  return new Promise((resolve, reject) => {
-    const pack = tar.pack();
-    const chunks = [];
-    const gz = zlib.createGzip();
-    gz.on('data', (c) => chunks.push(c));
-    gz.on('end', () => resolve(Buffer.concat(chunks)));
-    gz.on('error', reject);
-    pack.pipe(gz);
-    for (const [name, content] of Object.entries(entries)) {
-      pack.entry({ name: `package/${name}` }, content);
-    }
-    pack.finalize();
-  });
+  const prefixed = {};
+  for (const [name, content] of Object.entries(entries)) prefixed[`package/${name}`] = content;
+  return makeTgz(prefixed);
 }
 
 let tmp;

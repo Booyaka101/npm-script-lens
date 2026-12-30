@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
-import * as tar from 'tar-stream';
+import * as tar from 'tar';
 
 interface PackageResult {
   name: string;
@@ -91,28 +91,46 @@ async function downloadTarball(url: string): Promise<{ files: Map<string, string
   return new Promise((resolve, reject) => {
     const files = new Map<string, string>();
     const skipped: string[] = [];
-    const extract = tar.extract();
-    extract.on('entry', (header, stream, next) => {
-      const p = header.name.replace(/^[^/]+\//, '');
-      const text = TEXT_FILE.test(p) || isSkillFile(p);
-      const fits = (header.size ?? 0) <= MAX_FILE_BYTES;
-      if (header.type === 'file' && !fits) skipped.push(p);
-      let keep = fits && (text || header.type === 'file');
-      const chunks: Buffer[] = [];
-      stream.on('data', (c: unknown) => {
-        const chunk = c as Buffer;
-        if (keep && !text && chunks.length === 0 && !isScript(chunk)) keep = false;
-        if (keep) chunks.push(chunk);
-      });
-      stream.on('end', () => {
-        if (keep) files.set(p, Buffer.concat(chunks).toString('utf8'));
-        next();
-      });
-      stream.resume();
+    let settled = false;
+    const fail = (err: unknown): void => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    const parser = new tar.Parser({
+      onReadEntry(entry: tar.ReadEntry): void {
+        const p = entry.path.replace(/^(?:\.\/)+/, '').replace(/^[^/]+\//, '');
+        const isFile = entry.type === 'File';
+        const text = TEXT_FILE.test(p) || isSkillFile(p);
+        const fits = entry.size <= MAX_FILE_BYTES;
+        if (isFile && !fits) skipped.push(p);
+        let keep = isFile && fits;
+        const chunks: Buffer[] = [];
+        if (keep) {
+          entry.on('data', (chunk: Buffer) => {
+            if (keep && !text && chunks.length === 0 && !isScript(chunk)) keep = false;
+            if (keep) chunks.push(chunk);
+          });
+          entry.on('end', () => {
+            if (keep && (text || chunks.length > 0)) files.set(p, Buffer.concat(chunks).toString('utf8'));
+          });
+        }
+        entry.resume();
+      },
     });
-    extract.on('finish', () => resolve({ files, skipped }));
-    extract.on('error', reject);
-    Readable.fromWeb(res.body as WebReadableStream).pipe(zlib.createGunzip()).on('error', reject).pipe(extract);
+    parser.on('error', fail);
+    parser.on('end', () => {
+      if (!settled) {
+        settled = true;
+        resolve({ files, skipped });
+      }
+    });
+    // Node's Readable.pipe accepts node-tar's Minipass-style writable Parser.
+    Readable.fromWeb(res.body as WebReadableStream)
+      .on('error', fail)
+      .pipe(zlib.createGunzip())
+      .on('error', fail)
+      .pipe(parser as unknown as NodeJS.WritableStream);
   });
 }
 

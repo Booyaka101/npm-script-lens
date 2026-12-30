@@ -1,32 +1,17 @@
 'use strict';
 const http = require('node:http');
-const zlib = require('node:zlib');
+const { makeTgz } = require('./tgz');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const tar = require('tar-stream');
 
 const ROOT = path.join(__dirname, '..');
 const CLI = path.join(ROOT, 'dist', 'cli.js');
 const ACTION = path.join(ROOT, 'dist', 'action.js');
 let server, tmp, npm12, npm10;
-
-function makeTgz(entries) {
-  return new Promise((resolve, reject) => {
-    const pack = tar.pack();
-    for (const [name, content] of Object.entries(entries)) pack.entry({ name }, content);
-    pack.finalize();
-    const gz = zlib.createGzip();
-    const chunks = [];
-    pack.pipe(gz);
-    gz.on('data', (c) => chunks.push(c));
-    gz.on('end', () => resolve(Buffer.concat(chunks)));
-    gz.on('error', reject);
-  });
-}
 
 function runCli(args, env = {}) {
   return new Promise((resolve) => {
