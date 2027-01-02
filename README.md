@@ -452,9 +452,9 @@ tarball is reported with the reason, not fatal.
 Static AST analysis cannot resolve runtime-decoded URLs, native `.node` addons, or multi-stage shell scripts. Opt-in `audit --trace` executes each package's install scripts inside a real Linux kernel sandbox (compiled Rust binary `native/sandbox-trace`, bundled as `native/bin/sandbox-trace-linux-{x64,arm64}` on release tarballs, with no Python runtime dependency) enforced by:
 
 - **Landlock LSM** (ABI v1..v6+): confines filesystem writes to a disposable temporary workdir, mounts system and toolchain paths read-only, denies TCP bind/connect at ABI >= 4, and scopes IPC at ABI >= 6.
-- **seccomp-bpf** (`PR_SET_NO_NEW_PRIVS` + `SECCOMP_MODE_FILTER`): verifies syscall architecture (blocking 32-bit compat bypasses), blocks `io_uring_setup`/`ptrace`/raw sockets, denies IPv4/IPv6 `connect`/`bind`/`sendto`/`sendmsg` with `EACCES`, and traps `execve`, network, and write-intent syscalls.
+- **seccomp-bpf** (`PR_SET_NO_NEW_PRIVS` + `SECCOMP_MODE_FILTER`): verifies syscall architecture (blocking 32-bit compat bypasses), blocks `io_uring_setup`/`ptrace`/raw sockets, denies `connect`, `sendmmsg`, and non-netlink `bind`/`sendto`/`sendmsg` (covering IPv4, IPv6, pathname/abstract `AF_UNIX`, `AF_PACKET`, and `AF_VSOCK`) with `EACCES`, and traps `execve`, network, and write-intent syscalls.
 - **Unprivileged `CLONE_NEWUSER | CLONE_NEWNET`** when allowed by the host kernel, isolating the child in an empty network namespace.
-- **Canary credentials**: scrubs host secrets from the environment and populates a synthetic `$HOME` (`.npmrc`, `.aws/credentials`, `.ssh/id_rsa`, `.cargo/credentials.toml`, etc.) watched via Linux `inotify`, plus synthetic canary env tokens.
+- **Allowlisted env + canary credentials**: forwards only a minimal allowlist of non-secret host environment variables (dropping `SSH_AUTH_SOCK`, `DOCKER_HOST`, `DBUS_*`, and host tokens), populates a synthetic `$HOME` (`.npmrc`, `.aws/credentials`, `.ssh/id_rsa`, `.cargo/credentials.toml`, etc.) watched via Linux `inotify`, and injects synthetic canary env tokens.
 
 ```bash
 npx npm-script-lens audit --trace --fail-on-high

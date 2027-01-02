@@ -93,6 +93,7 @@ const NT_ARM_SYSTEM_CALL: libc::c_int = 0x404;
 const AF_UNIX_U16: u16 = 1;
 const AF_INET_U16: u16 = 2;
 const AF_INET6_U16: u16 = 10;
+const AF_NETLINK_U16: u16 = 16;
 const AF_PACKET_U16: u16 = 17;
 const AF_VSOCK_U16: u16 = 40;
 const SOCK_RAW_U32: u32 = 3;
@@ -115,6 +116,7 @@ const TAG_RENAMEAT: u32 = 15;
 const TAG_RENAMEAT2: u32 = 16;
 const TAG_MKDIR: u32 = 17;
 const TAG_MKDIRAT: u32 = 18;
+const TAG_SENDMMSG: u32 = 19;
 
 #[derive(Clone, Copy)]
 struct ArchSyscalls {
@@ -132,6 +134,7 @@ struct ArchSyscalls {
     bind: u32,
     sendto: u32,
     sendmsg: u32,
+    sendmmsg: u32,
     openat: u32,
     open: Option<u32>,
     creat: Option<u32>,
@@ -164,6 +167,7 @@ const ARCH_SC: Option<ArchSyscalls> = Some(ArchSyscalls {
     bind: 49,
     sendto: 44,
     sendmsg: 46,
+    sendmmsg: 307,
     openat: 257,
     open: Some(2),
     creat: Some(85),
@@ -196,6 +200,7 @@ const ARCH_SC: Option<ArchSyscalls> = Some(ArchSyscalls {
     bind: 200,
     sendto: 206,
     sendmsg: 211,
+    sendmmsg: 269,
     openat: 56,
     open: None,
     creat: None,
@@ -341,6 +346,11 @@ fn build_seccomp_bpf(sc: &ArchSyscalls) -> Vec<SockFilter> {
         &mut insns,
         Some(sc.sendmsg),
         SECCOMP_RET_TRACE | TAG_SENDMSG,
+    );
+    trap_nr(
+        &mut insns,
+        Some(sc.sendmmsg),
+        SECCOMP_RET_TRACE | TAG_SENDMMSG,
     );
 
     // sendto: only trap when dest_addr (arg4 at offset 48, 8 bytes LE) is non-NULL.
@@ -1123,21 +1133,42 @@ fn read_setup_pipe(status_r: RawFd, setup_info: &mut Option<Value>) {
     );
 }
 
+// Block every address family except AF_NETLINK (needed for glibc/Node
+// getifaddrs), including pathname and abstract AF_UNIX sockets that bypass
+// Landlock filesystem rules and network namespaces.
 fn is_blocked_net_family(fam: u16) -> bool {
-    matches!(
-        fam,
-        AF_INET_U16 | AF_INET6_U16 | AF_PACKET_U16 | AF_VSOCK_U16
-    )
+    fam != AF_NETLINK_U16
 }
 
 fn net_family_name(fam: u16) -> String {
     match fam {
+        AF_UNIX_U16 => "AF_UNIX".to_string(),
         AF_INET_U16 => "AF_INET".to_string(),
         AF_INET6_U16 => "AF_INET6".to_string(),
+        AF_NETLINK_U16 => "AF_NETLINK".to_string(),
         AF_PACKET_U16 => "AF_PACKET".to_string(),
         AF_VSOCK_U16 => "AF_VSOCK".to_string(),
         other => format!("AF_{other}"),
     }
+}
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+fn read_msghdr_sockaddr(
+    regs: &RegsHelper,
+    tid: libc::pid_t,
+    msghdr_ptr: u64,
+) -> Option<(u16, String, String)> {
+    let msghdr = regs.read_mem(tid, msghdr_ptr, 16);
+    if msghdr.len() < 12 {
+        return None;
+    }
+    let name_ptr = u64::from_le_bytes(msghdr[0..8].try_into().unwrap());
+    let name_len = u32::from_le_bytes(msghdr[8..12].try_into().unwrap()) as usize;
+    if name_ptr == 0 || name_len < 2 {
+        return None;
+    }
+    let sa_raw = regs.read_mem(tid, name_ptr, name_len.min(128));
+    Some(crate::sandbox_trace::parse_sockaddr(&sa_raw))
 }
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -1285,20 +1316,22 @@ impl TraceCollector {
                 let argv = regs.read_argv(tid, a[2], 24);
                 self.pending_exec.insert(tid, (exe, argv));
             }
-            TAG_CONNECT | TAG_BIND => {
-                let sc_name = if tag == TAG_CONNECT {
-                    "connect"
-                } else {
-                    "bind"
-                };
+            TAG_CONNECT => {
+                // Deny connect unconditionally after reading sockaddr for
+                // telemetry so a sibling thread cannot race the address buffer.
+                let sa_len = (a[2] as usize).min(128);
+                let sa_raw = regs.read_mem(tid, a[1], sa_len);
+                let (_, fam_name, target) = crate::sandbox_trace::parse_sockaddr(&sa_raw);
+                regs.deny_syscall(tid, &mut r, libc::EACCES);
+                self.record_net("connect", &fam_name, &target, &net_reason);
+            }
+            TAG_BIND => {
                 let sa_len = (a[2] as usize).min(128);
                 let sa_raw = regs.read_mem(tid, a[1], sa_len);
                 let (fam, fam_name, target) = crate::sandbox_trace::parse_sockaddr(&sa_raw);
-                if is_blocked_net_family(fam)
-                    || (fam == AF_UNIX_U16 && target.starts_with("/run/systemd/resolve"))
-                {
+                if is_blocked_net_family(fam) {
                     regs.deny_syscall(tid, &mut r, libc::EACCES);
-                    self.record_net(sc_name, &fam_name, &target, &net_reason);
+                    self.record_net("bind", &fam_name, &target, &net_reason);
                 }
             }
             TAG_SENDTO => {
@@ -1311,19 +1344,21 @@ impl TraceCollector {
                 }
             }
             TAG_SENDMSG => {
-                let msghdr = regs.read_mem(tid, a[1], 16);
-                if msghdr.len() >= 12 {
-                    let name_ptr = u64::from_le_bytes(msghdr[0..8].try_into().unwrap());
-                    let name_len = u32::from_le_bytes(msghdr[8..12].try_into().unwrap()) as usize;
-                    if name_ptr != 0 && name_len >= 2 {
-                        let sa_raw = regs.read_mem(tid, name_ptr, name_len.min(128));
-                        let (fam, fam_name, target) = crate::sandbox_trace::parse_sockaddr(&sa_raw);
-                        if is_blocked_net_family(fam) {
-                            regs.deny_syscall(tid, &mut r, libc::EACCES);
-                            self.record_net("sendmsg", &fam_name, &target, &net_reason);
-                        }
+                if let Some((fam, fam_name, target)) = read_msghdr_sockaddr(regs, tid, a[1]) {
+                    if is_blocked_net_family(fam) {
+                        regs.deny_syscall(tid, &mut r, libc::EACCES);
+                        self.record_net("sendmsg", &fam_name, &target, &net_reason);
                     }
                 }
+            }
+            TAG_SENDMMSG => {
+                // Deny sendmmsg unconditionally so batched datagrams cannot
+                // bypass per-message address checks.
+                let (fam_name, target) = read_msghdr_sockaddr(regs, tid, a[1])
+                    .map(|(_, f, t)| (f, t))
+                    .unwrap_or_else(|| ("AF_UNSPEC".to_string(), "sendmmsg".to_string()));
+                regs.deny_syscall(tid, &mut r, libc::EACCES);
+                self.record_net("sendmmsg", &fam_name, &target, &net_reason);
             }
             TAG_SOCKET => {
                 let fam = a[0] as u16;
@@ -1882,6 +1917,15 @@ mod tests {
         assert_eq!(prog[0].k, 4);
         assert_eq!(prog[2].k, SECCOMP_RET_KILL_PROCESS);
         assert_eq!(prog.last().unwrap().k, SECCOMP_RET_ALLOW);
+        assert!(prog
+            .iter()
+            .any(|ins| ins.k == (SECCOMP_RET_TRACE | TAG_SENDMMSG)));
+        assert!(is_blocked_net_family(AF_UNIX_U16));
+        assert!(is_blocked_net_family(AF_INET_U16));
+        assert!(is_blocked_net_family(AF_INET6_U16));
+        assert!(is_blocked_net_family(AF_PACKET_U16));
+        assert!(is_blocked_net_family(AF_VSOCK_U16));
+        assert!(!is_blocked_net_family(AF_NETLINK_U16));
         assert_eq!(mem::size_of::<LandlockPathBeneathAttr>(), 12);
         assert_eq!(mem::size_of::<SockFilter>(), 8);
         assert_eq!(mem::size_of::<SockFprog>(), 16);
