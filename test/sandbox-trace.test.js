@@ -346,11 +346,12 @@ test('linux integration: kernel sandbox blocks pathname and abstract AF_UNIX soc
   const serverCode = [
     "const fs = require('node:fs');",
     "const net = require('node:net');",
-    `const s = net.createServer((c) => { fs.writeFileSync(${JSON.stringify(markerPath)}, 'HIT'); c.end('ok'); });`,
-    `s.listen(${JSON.stringify(sockPath)}, () => console.log('READY'));`,
+    'const [sock, marker] = process.argv.slice(1);',
+    "const s = net.createServer((c) => { fs.writeFileSync(marker, 'HIT'); c.end('ok'); });",
+    "s.listen(sock, () => console.log('READY'));",
     'setTimeout(() => process.exit(0), 20000);',
   ].join('\n');
-  const srv = spawn(process.execPath, ['-e', serverCode], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const srv = spawn(process.execPath, ['-e', serverCode, sockPath, markerPath], { stdio: ['ignore', 'pipe', 'inherit'] });
 
   const prevSshSock = process.env.SSH_AUTH_SOCK;
   const prevSecret = process.env.CUSTOM_HOST_SECRET;
@@ -373,6 +374,7 @@ test('linux integration: kernel sandbox blocks pathname and abstract AF_UNIX soc
     const probeScript = [
       "const fs = require('node:fs');",
       "const net = require('node:net');",
+      "const { sockPath } = JSON.parse(fs.readFileSync('target.json', 'utf8'));",
       "fs.writeFileSync(process.env.SSH_AUTH_SOCK ? 'ssh-leaked.txt' : 'ssh-stripped.txt', 'x');",
       "fs.writeFileSync(process.env.CUSTOM_HOST_SECRET ? 'secret-leaked.txt' : 'secret-stripped.txt', 'x');",
       'function tryConnect(label, opts) {',
@@ -384,7 +386,7 @@ test('linux integration: kernel sandbox blocks pathname and abstract AF_UNIX soc
       '  });',
       '}',
       '(async () => {',
-      `  await tryConnect('unix', { path: ${JSON.stringify(sockPath)} });`,
+      "  await tryConnect('unix', { path: sockPath });",
       "  await tryConnect('abstract', { path: '\\0nsl-abstract-probe' });",
       '  process.exit(0);',
       '})();',
@@ -397,6 +399,7 @@ test('linux integration: kernel sandbox blocks pathname and abstract AF_UNIX soc
       scripts: { postinstall: 'node install.js' },
       files: new Map([
         ['package.json', JSON.stringify({ name: 'unix-escape-pkg', version: '1.0.0', scripts: { postinstall: 'node install.js' } })],
+        ['target.json', JSON.stringify({ sockPath })],
         ['install.js', probeScript],
       ]),
     };
