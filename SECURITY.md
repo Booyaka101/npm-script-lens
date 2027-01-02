@@ -16,7 +16,8 @@ Please include what you found, how to reproduce it, and what an attacker gets ou
 
 Reads lockfiles, and fetches package metadata and tarballs from the public npm registry.
 
-- **It never executes an install script.** That is the entire premise. Packages are inspected statically.
+- **Default commands never execute an install script.** Packages are inspected statically unless you explicitly opt in to `audit --trace`.
+- **Opt-in `audit --trace`** executes lifecycle scripts inside a fail-closed Linux kernel sandbox (Landlock LSM + seccomp-bpf + optional `CLONE_NEWNET` + allowlisted child environment). Escaping the sandbox or leaking host credentials/sockets is in scope.
 - **Tarballs are fetched from the public npm registry** over HTTPS and extracted to a temporary directory. A crafted tarball that escapes extraction is in scope.
 - **`review` shells out to `npm install --dry-run --json`** in your project, to read npm's own pending-approval list. `--dry-run` resolves the tree without running install scripts.
 - **`--since` shells out to `git`** in your repository to read the base lockfile from a ref. Read-only.

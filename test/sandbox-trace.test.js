@@ -336,6 +336,98 @@ test('linux integration: kernel sandbox blocks outbound net, blocks outside fs_w
   }
 });
 
+test('linux integration: kernel sandbox blocks pathname and abstract AF_UNIX sockets and strips SSH_AUTH_SOCK and host secrets', { skip: process.platform !== 'linux' }, async () => {
+  const { spawn } = require('node:child_process');
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lens-unix-sock-'));
+  const sockPath = path.join(outsideDir, 'svc.sock');
+  const markerPath = path.join(outsideDir, 'socket-hit');
+
+  // Stand-in service in a separate process because tracePackageScripts is synchronous.
+  const serverCode = [
+    "const fs = require('node:fs');",
+    "const net = require('node:net');",
+    `const s = net.createServer((c) => { fs.writeFileSync(${JSON.stringify(markerPath)}, 'HIT'); c.end('ok'); });`,
+    `s.listen(${JSON.stringify(sockPath)}, () => console.log('READY'));`,
+    'setTimeout(() => process.exit(0), 20000);',
+  ].join('\n');
+  const srv = spawn(process.execPath, ['-e', serverCode], { stdio: ['ignore', 'pipe', 'inherit'] });
+
+  const prevSshSock = process.env.SSH_AUTH_SOCK;
+  const prevSecret = process.env.CUSTOM_HOST_SECRET;
+  try {
+    await new Promise((resolve, reject) => {
+      let out = '';
+      const timer = setTimeout(() => reject(new Error('unix socket server did not start')), 5000);
+      srv.stdout.on('data', (d) => {
+        out += d;
+        if (out.includes('READY')) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+
+    process.env.SSH_AUTH_SOCK = path.join(outsideDir, 'fake-agent.sock');
+    process.env.CUSTOM_HOST_SECRET = 'top-secret-host-value';
+
+    const probeScript = [
+      "const fs = require('node:fs');",
+      "const net = require('node:net');",
+      "fs.writeFileSync(process.env.SSH_AUTH_SOCK ? 'ssh-leaked.txt' : 'ssh-stripped.txt', 'x');",
+      "fs.writeFileSync(process.env.CUSTOM_HOST_SECRET ? 'secret-leaked.txt' : 'secret-stripped.txt', 'x');",
+      'function tryConnect(label, opts) {',
+      '  return new Promise((resolve) => {',
+      '    let code = "ok";',
+      '    const c = net.connect(opts, () => { c.write("hi"); c.end(); });',
+      '    c.on("error", (err) => { code = err.code; });',
+      '    c.on("close", () => { fs.writeFileSync(label + "-" + code + ".txt", "x"); resolve(); });',
+      '  });',
+      '}',
+      '(async () => {',
+      `  await tryConnect('unix', { path: ${JSON.stringify(sockPath)} });`,
+      "  await tryConnect('abstract', { path: '\\0nsl-abstract-probe' });",
+      '  process.exit(0);',
+      '})();',
+      'setTimeout(() => process.exit(0), 3000);',
+    ].join('\n');
+
+    const pkg = {
+      name: 'unix-escape-pkg',
+      version: '1.0.0',
+      scripts: { postinstall: 'node install.js' },
+      files: new Map([
+        ['package.json', JSON.stringify({ name: 'unix-escape-pkg', version: '1.0.0', scripts: { postinstall: 'node install.js' } })],
+        ['install.js', probeScript],
+      ]),
+    };
+
+    const res = tracePackageScripts(pkg, { timeoutSec: 15 });
+    const trace = res.scripts[0].trace;
+    const written = trace.fs_write.filter((w) => !w.outside_workdir).map((w) => path.basename(w.path));
+
+    assert.strictEqual(fs.existsSync(markerPath), false, 'host UNIX socket must not be reached from inside the sandbox');
+    assert.ok(written.includes('unix-EACCES.txt'), `expected EACCES on pathname UNIX connect, got writes=${JSON.stringify(written)}`);
+    assert.ok(written.includes('abstract-EACCES.txt'), `expected EACCES on abstract UNIX connect, got writes=${JSON.stringify(written)}`);
+    assert.ok(written.includes('ssh-stripped.txt'), `expected SSH_AUTH_SOCK stripped, got writes=${JSON.stringify(written)}`);
+    assert.ok(written.includes('secret-stripped.txt'), `expected CUSTOM_HOST_SECRET stripped, got writes=${JSON.stringify(written)}`);
+    assert.ok(
+      trace.net.some((n) => n.syscall === 'connect' && n.family === 'AF_UNIX' && n.target === sockPath && n.blocked === true),
+      `expected blocked pathname AF_UNIX connect in ${JSON.stringify(trace.net)}`,
+    );
+    assert.ok(
+      trace.net.some((n) => n.syscall === 'connect' && n.family === 'AF_UNIX' && n.target === '@nsl-abstract-probe' && n.blocked === true),
+      `expected blocked abstract AF_UNIX connect in ${JSON.stringify(trace.net)}`,
+    );
+  } finally {
+    if (prevSshSock === undefined) delete process.env.SSH_AUTH_SOCK;
+    else process.env.SSH_AUTH_SOCK = prevSshSock;
+    if (prevSecret === undefined) delete process.env.CUSTOM_HOST_SECRET;
+    else process.env.CUSTOM_HOST_SECRET = prevSecret;
+    srv.kill('SIGKILL');
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
 test('linux integration: cli audit --offline --trace merges sandbox trace into JSON report and fails on HIGH', { skip: process.platform !== 'linux' }, () => {
   const escapePath = path.join(os.tmpdir(), `lens-cli-escape-${process.pid}-${Date.now()}.txt`);
   try { fs.unlinkSync(escapePath); } catch { /* ignore */ }
