@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.1
+
+Tracks CLI 3.0.1 (hardens the Linux `audit --trace` kernel sandbox against `AF_UNIX` socket escapes, `sendmmsg` bypasses, and host environment leaks). No extension UI changes.
+
 ## 3.0.0
 
 Tracks CLI 3.0.0 (requires Node.js `>=22`, upgrades CLI tarball parser to zero-dependency `node-tar` 8.2.2) and switches `runCli()` from `cp.exec` string concatenation to `cp.execFile` with explicit argv (`--path .` and `opts.cwd`).

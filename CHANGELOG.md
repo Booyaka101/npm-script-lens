@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.1 (2027-01-02)
+
+### Security
+
+- **Block `AF_UNIX` sockets, `sendmmsg`, and host environment leaks in `audit --trace` (`native/src/sandbox_trace_linux.rs`, `native/src/sandbox_trace.rs`, GHSA-v6wv-8g6w-wpc3):**
+  - Denies `connect` and `sendmmsg` unconditionally with `EACCES` in the Linux kernel sandbox while still recording targets for trace telemetry, eliminating pathname and abstract `AF_UNIX` socket escapes as well as multi-threaded `ptrace` TOCTOU races on `connect`.
+  - Tightens `bind`, `sendto`, and `sendmsg` address checks to deny every family except `AF_NETLINK` (covering pathname, abstract, and unnamed `AF_UNIX` sockets while keeping connected `socketpair` IPC working), and restricts `socket` / `socketpair` in seccomp-bpf to block `AF_UNIX` `SOCK_DGRAM` and exotic socket families before socket creation.
+  - Replaces the `SCRUB_ENV_PREFIXES` denylist with a minimal allowlist of non-secret runtime and toolchain environment variables (`PATH`, `LANG`, `LC_*`, `TZ`, `TERM`, standard compiler/build vars), stripping `SSH_AUTH_SOCK`, `DOCKER_HOST`, `DBUS_SESSION_BUS_ADDRESS`, and arbitrary host tokens by default while preserving synthetic `HOME`/`TMPDIR`, canary tokens, and explicit `--env` overrides.
+  - Adds Linux kernel integration tests for pathname/abstract `AF_UNIX` socket blocking and env stripping, cBPF filter evaluator unit tests, and updates `SECURITY.md` and `README.md`.
+
 ## 3.0.0 (2026-12-30)
 
 ### Breaking Changes
