@@ -287,6 +287,24 @@ test('the HTML report follows the same two branches', () => {
   assert.ok(full.includes('&quot;ok@2.0.0&quot;'), 'still shows the block');
 });
 
+test('the HTML report filter counts match row severities and stays offline with zero scripts', () => {
+  const { buildHtml } = require('../dist/reporter');
+  const html = buildHtml([
+    { name: 'bad', version: '1.0.0', malicious: true, rows: [{ script: 'postinstall', command: 'node x', risk: 'HIGH', signals: ['exec: child_process'] }] },
+    { name: 'mid', version: '1.0.0', malicious: true, rows: [{ script: 'install', command: 'node y', risk: 'MEDIUM', signals: ['net: https'] }] },
+    { name: 'warn', version: '1.0.0', rows: [{ script: 'install', command: 'node z', risk: 'MEDIUM', signals: ['net: fetch'] }] },
+    { name: 'broken', version: '1.0.0', rows: [], error: 'tarball failed' },
+  ], {});
+  assert.match(html, />All \(4\)</);
+  assert.match(html, />High \(2\)</);
+  assert.match(html, />Medium \(1\)</);
+  assert.match(html, />Low \(0\)</);
+  assert.match(html, />Error \(1\)</);
+  assert.doesNotMatch(html, /<script/i);
+  assert.doesNotMatch(html, /https?:\/\//i);
+  assert.ok(!html.includes('\u2014'), 'no em dashes in HTML report');
+});
+
 test('reachability: unused exported helper in an imported module does not taint install risk', () => {
   // mirrors oracledb@26.1.0: install.js reads constants from util.js without calling isTokenExpired()
   const row = analyzePackage(pkg(

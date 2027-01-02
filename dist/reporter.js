@@ -243,11 +243,11 @@ function buildReport(results, { note } = {}) {
         for (const r of [...scripted].sort((a, b) => sortRank(a) - sortRank(b))) {
             const badge = r.malicious ? '⛔ MALICIOUS' : BADGE[packageRisk(r)];
             if (r.error) {
-                lines.push(`| ${packageCell(r)} | — | ${BADGE.ERROR} | ${r.error} |`);
+                lines.push(`| ${packageCell(r)} | - | ${BADGE.ERROR} | ${r.error} |`);
                 continue;
             }
             if (r.rows.length === 0) {
-                lines.push(`| ${packageCell(r)} | — | ${badge} | flagged by OSV advisory |`);
+                lines.push(`| ${packageCell(r)} | - | ${badge} | flagged by OSV advisory |`);
                 continue;
             }
             r.rows.forEach((row, i) => {
@@ -264,7 +264,7 @@ function buildReport(results, { note } = {}) {
                 if (drift)
                     cell.push(drift);
                 lines.push(`| ${packageCell(r)} | ${row.script} | ` +
-                    `${r.malicious ? badge : BADGE[row.risk]} | ${cell.join('<br>') || '—'} |`);
+                    `${r.malicious ? badge : BADGE[row.risk]} | ${cell.join('<br>') || '-'} |`);
             });
         }
         lines.push('');
@@ -618,15 +618,50 @@ function diffManifests(oldM, newM) {
     }
     return changes;
 }
-// A self-contained, shareable HTML dashboard, no external assets, works
-// offline, one file you can email or attach to a security review.
+// A self-contained, shareable HTML dashboard using Booyaka Design System v3
+// (Shell A Radar / Audit). Zero external assets and zero scripts so the file
+// stays safe to open, email, or attach to a security review.
 const HTML_ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 const htmlEsc = (s) => String(s).replace(/[&<>"]/g, (c) => HTML_ENTITIES[c]);
 const HTML_BADGE = {
-    HIGH: ['#b91c1c', '🔴 HIGH'], MEDIUM: ['#c2410c', '🟠 MEDIUM'], LOW: ['#a16207', '🟡 LOW'],
-    SAFE: ['#15803d', '🟢 SAFE'], ERROR: ['#57534e', '⚪ ERROR'], MALICIOUS: ['#7f1d1d', '⛔ MALICIOUS'],
+    MALICIOUS: ['err', 'status-malicious', 'MALICIOUS'],
+    HIGH: ['err', 'status-err', 'HIGH'],
+    MEDIUM: ['warn', 'status-warn', 'MEDIUM'],
+    LOW: ['info', 'status-info', 'LOW'],
+    SAFE: ['ok', 'status-ok', 'SAFE'],
+    ERROR: ['muted', 'status-muted', 'ERROR'],
 };
+const LIGHT_TOKENS = [
+    '--bg:#f8f8f9;--surface:#ffffff;--surface-2:#ffffff;--surface-subtle:#f1f1f3;--surface-hover:#e8e8ec;',
+    '--border:rgba(15,15,20,0.08);--border-strong:rgba(15,15,20,0.16);',
+    '--ink:#111113;--ink-2:#52525b;--ink-3:#71717a;',
+    '--accent:#d94e2a;--accent-hover:#c2411f;--accent-soft:rgba(217,78,42,0.10);--accent-ink:#9f3216;--on-accent:#ffffff;',
+    '--forest:#15803d;--forest-soft:rgba(21,128,61,0.10);--forest-ink:#14532d;',
+    '--ochre:#b45309;--ochre-soft:rgba(180,83,9,0.11);--ochre-ink:#78350f;',
+    '--crimson:#dc2626;--crimson-soft:rgba(220,38,38,0.10);--crimson-ink:#991b1b;',
+    '--steel:#0369a1;--steel-soft:rgba(3,105,161,0.10);--steel-ink:#0c4a6e;',
+    '--pause:#52525b;--pause-soft:#f1f1f3;--pause-ink:#27272a;',
+    '--shadow-sm:0 1px 2px rgba(15,15,20,0.05);--shadow-md:0 10px 28px rgba(15,15,20,0.10);',
+].join('');
+const DARK_TOKENS = [
+    '--bg:#0c0c0d;--surface:#131315;--surface-2:#1a1a1d;--surface-subtle:#1f1f23;--surface-hover:#27272c;',
+    '--border:rgba(255,255,255,0.08);--border-strong:rgba(255,255,255,0.15);',
+    '--ink:#f4f4f6;--ink-2:#a1a1aa;--ink-3:#7c7c86;',
+    '--accent:#f06a43;--accent-hover:#f5805d;--accent-soft:rgba(240,106,67,0.14);--accent-ink:#ffb39b;--on-accent:#0c0c0d;',
+    '--forest:#34d399;--forest-soft:rgba(52,211,153,0.13);--forest-ink:#a7f3d0;',
+    '--ochre:#fbbf24;--ochre-soft:rgba(251,191,36,0.14);--ochre-ink:#fde68a;',
+    '--crimson:#f87171;--crimson-soft:rgba(248,113,113,0.14);--crimson-ink:#fecaca;',
+    '--steel:#60a5fa;--steel-soft:rgba(96,165,250,0.14);--steel-ink:#bfdbfe;',
+    '--pause:#a1a1aa;--pause-soft:#1f1f23;--pause-ink:#d4d4d8;',
+    '--shadow-sm:0 1px 2px rgba(0,0,0,0.35),0 1px 0 rgba(255,255,255,0.04) inset;--shadow-md:0 12px 32px rgba(0,0,0,0.50);',
+].join('');
+const badgePill = (risk) => {
+    const [sev, cls, label] = HTML_BADGE[risk] || HTML_BADGE.ERROR;
+    return { sev, html: `<span class="status-pill ${cls}"><span class="pill-dot"></span>${label}</span>` };
+};
+const pkgIdent = (name, version) => `<span class="pkg-id"><strong>${htmlEsc(name)}</strong><span class="pkg-ver">@${htmlEsc(version)}</span></span>`;
 function buildHtml(results, { note, title = 'npm-script-lens report' } = {}) {
+    const toolVersion = require('../package.json').version;
     const scripted = results.filter((r) => r.rows.length > 0 || r.error || r.malicious);
     const counts = { HIGH: 0, MEDIUM: 0, LOW: 0, SAFE: 0, ERROR: 0 };
     let malicious = 0;
@@ -638,72 +673,246 @@ function buildHtml(results, { note, title = 'npm-script-lens report' } = {}) {
     const payloads = results.filter((r) => Boolean(r.runtimePayload));
     // a package whose runtime code carries a payload is not clean
     const clean = results.length - scripted.length - payloads.filter((r) => packageRisk(r) === 'SAFE').length;
+    const sevCounts = { err: 0, warn: 0, info: 0, ok: 0, muted: 0 };
     const rows = [...scripted].sort((a, b) => sortRank(a) - sortRank(b)).map((r) => {
         const risk = r.malicious ? 'MALICIOUS' : packageRisk(r);
-        const [color, label] = HTML_BADGE[risk] || HTML_BADGE.ERROR;
-        const signals = r.error ? htmlEsc(r.error)
-            : r.rows.flatMap((row) => row.signals).map((s) => `<code>${htmlEsc(s)}</code>`).join(' ') || '—';
-        const via = r.via && r.via.length ? `<div class="via">via ${htmlEsc(r.via.join(' → '))}</div>` : '';
+        const badge = badgePill(risk);
+        sevCounts[badge.sev]++;
+        const signals = r.error ? `<span class="err-text">${htmlEsc(r.error)}</span>`
+            : r.rows.flatMap((row) => row.signals).map((s) => `<code>${htmlEsc(s)}</code>`).join(' ') || '<span class="muted">-</span>';
+        const via = r.via && r.via.length ? `<div class="row-meta">via ${htmlEsc(r.via.join(' -> '))}</div>` : '';
         const tl = (0, trust_1.trustLabel)(r.trust);
-        const trust = tl ? `<div class="trust">${htmlEsc(tl)}</div>` : '';
+        const trust = tl ? `<div class="row-meta">${htmlEsc(tl)}</div>` : '';
         const provChange = r.provenanceChange
-            ? `<div class="trust">⚠️ provenance identity changed vs ${htmlEsc(r.provenanceChange.baseVersion)}: ${htmlEsc(changeText(r.provenanceChange.changes))}</div>` : '';
+            ? `<div class="row-meta meta-warn">provenance changed vs ${htmlEsc(r.provenanceChange.baseVersion)}: ${htmlEsc(changeText(r.provenanceChange.changes))}</div>` : '';
         const dn = (0, trust_1.driftNote)(r.trust);
-        const drift = dn ? `<div class="trust">ℹ️ ${htmlEsc(dn)}</div>` : '';
-        return `<tr>
-      <td><strong>${htmlEsc(r.name)}</strong>@${htmlEsc(r.version)}${via}${trust}${provChange}${drift}</td>
-      <td><span class="badge" style="background:${color}">${label}</span></td>
-      <td>${signals}</td></tr>`;
+        const drift = dn ? `<div class="row-meta meta-info">${htmlEsc(dn)}</div>` : '';
+        return `<tr class="semantic-row" data-sev="${badge.sev}">
+      <td>${pkgIdent(r.name, r.version)}${via}${trust}${provChange}${drift}</td>
+      <td>${badge.html}</td>
+      <td><div class="sig-list">${signals}</div></td></tr>`;
     }).join('\n');
     const allow = buildAllowScripts(results).allowScripts;
+    const allowSec = payloads.length > 0 ? '03' : '02';
     const suggestion = Object.keys(allow).length === 0
-        ? '<h2 style="font-size:16px">allowScripts</h2>\n<p>No package in this lockfile runs install scripts, so no <code>allowScripts</code> entries are needed here. '
-            + 'If you already have a block, keep it and run <code>npm-script-lens sync --check</code> to find stale entries.</p>'
-        : '<h2 style="font-size:16px">Suggested allowScripts</h2>\n'
-            + '<p>The complete block for this lockfile, computed without reading your current one. Pasting it <strong>replaces</strong> any '
+        ? `<section id="allowscripts" class="sec-block"><div class="sec-head"><h2 class="sec-title">${allowSec} / allowScripts</h2></div>\n`
+            + '<div class="ledger-panel card-pad"><p class="lead-copy">No package in this lockfile runs install scripts, so no <code>allowScripts</code> entries are needed here. '
+            + 'If you already have a block, keep it and run <code>npm-script-lens sync --check</code> to find stale entries.</p></div></section>'
+        : `<section id="allowscripts" class="sec-block"><div class="sec-head"><h2 class="sec-title">${allowSec} / Suggested allowScripts</h2></div>\n`
+            + '<div class="ledger-panel card-pad"><p class="lead-copy">The complete block for this lockfile, computed without reading your current one. Pasting it <strong>replaces</strong> any '
             + '<code>allowScripts</code> you already have; <code>npm-script-lens allow --write</code> or <code>sync --write</code> merge instead, '
             + 'keeping decisions you have already made.</p>\n'
-            + `<pre>${htmlEsc(JSON.stringify({ allowScripts: allow }, null, 2))}</pre>`;
+            + `<pre class="code-pre">${htmlEsc(JSON.stringify({ allowScripts: allow }, null, 2))}</pre></div></section>`;
     const payloadRows = payloads.map((r) => {
-        const [color, label] = HTML_BADGE[r.runtimePayload.risk];
-        const hits = r.runtimePayload.hits.map((h) => `<code>${htmlEsc(h.signal)}</code> ${htmlEsc(h.files.join(', '))}`).join('<br>');
-        return `<tr><td><strong>${htmlEsc(r.name)}</strong>@${htmlEsc(r.version)}</td><td><span class="badge" style="background:${color}">${label}</span></td><td>${hits}</td></tr>`;
+        const badge = badgePill(r.runtimePayload.risk);
+        const hits = r.runtimePayload.hits.map((h) => `<div class="sig-item"><code>${htmlEsc(h.signal)}</code> <span class="muted mono">${htmlEsc(h.files.join(', '))}</span></div>`).join('');
+        return `<tr class="semantic-row" data-sev="${badge.sev}"><td>${pkgIdent(r.name, r.version)}</td><td>${badge.html}</td><td>${hits}</td></tr>`;
     }).join('\n');
     const payloadHtml = payloads.length === 0 ? ''
-        : `<h2 style="font-size:16px">Runtime payload</h2>\n<table><thead><tr><th>package</th><th>risk</th><th>runtime-code signals</th></tr></thead><tbody>\n${payloadRows}\n</tbody></table>`;
-    const stat = (n, l, c) => `<div class="stat"><div class="n" style="color:${c}">${n}</div><div class="l">${l}</div></div>`;
+        : `<section id="runtime" class="sec-block"><div class="sec-head"><h2 class="sec-title">02 / Runtime payload</h2><span class="sec-count">${payloads.length} flagged</span></div>\n`
+            + `<div class="ledger-panel"><table><thead><tr><th>Package</th><th>Risk</th><th>Runtime-code signals</th></tr></thead><tbody>\n${payloadRows}\n</tbody></table></div></section>`;
+    const stat = (n, l, tone = '') => `<div class="stat"><div class="n${tone ? ` ${tone}` : ''}">${n}</div><div class="l">${l}</div></div>`;
+    const telemCls = malicious || counts.HIGH ? 'telem-err' : counts.MEDIUM ? 'telem-warn' : 'telem-ok';
+    const telemLabel = malicious ? 'MALICIOUS' : counts.HIGH ? 'HIGH RISK' : counts.MEDIUM ? 'REVIEW' : 'CLEAN';
+    const filterBar = scripted.length === 0 ? '' : `<div class="toolbar">
+<div class="seg-bar seg-bar-compact" role="group" aria-label="Filter findings by risk">
+<label class="seg-opt opt-all" for="sev-all">All (${scripted.length})</label>
+<label class="seg-opt opt-err" for="sev-err">High (${sevCounts.err})</label>
+<label class="seg-opt opt-warn" for="sev-warn">Medium (${sevCounts.warn})</label>
+<label class="seg-opt opt-info" for="sev-info">Low (${sevCounts.info})</label>
+${sevCounts.muted ? `<label class="seg-opt opt-muted" for="sev-muted">Error (${sevCounts.muted})</label>` : ''}
+</div>
+</div>`;
+    const findingsBody = scripted.length
+        ? `${filterBar}<div class="ledger-panel"><table><thead><tr><th>Package</th><th>Risk</th><th>Install-script signals</th></tr></thead><tbody>\n${rows}\n</tbody></table></div>`
+        : '<div class="ledger-panel empty-state"><span class="status-pill status-ok"><span class="pill-dot"></span>Clean</span><span>No package has risky install-time behavior.</span></div>';
+    const noteHtml = note ? `<div class="inline-alert alert-info">${htmlEsc(note.replace(/[_`*]/g, ''))}</div>` : '';
     return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${htmlEsc(title)}</title>
 <style>
-:root{color-scheme:light dark}
-body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#fafaf9;color:#1c1917}
-@media(prefers-color-scheme:dark){body{background:#0c0a09;color:#e7e5e4}tr:nth-child(even){background:#1c1917}code{background:#292524}pre{background:#1c1917}.card{background:#111}}
-.wrap{max-width:1000px;margin:0 auto;padding:32px 20px}
-h1{font-size:22px;margin:0 0 4px}.sub{color:#78716c;margin:0 0 24px}
-.stats{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 24px}
-.card{background:#fff;border:1px solid #e7e5e4;border-radius:10px}
-.stat{flex:1;min-width:90px;text-align:center;padding:14px;border:1px solid #e7e5e4;border-radius:10px}
-.stat .n{font-size:26px;font-weight:700}.stat .l{font-size:12px;color:#78716c;text-transform:uppercase;letter-spacing:.04em}
-table{width:100%;border-collapse:collapse;margin:0 0 24px}
-th,td{text-align:left;padding:10px 12px;vertical-align:top;border-bottom:1px solid #e7e5e4}
-th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#78716c}
-tr:nth-child(even){background:#f5f5f4}
-.badge{color:#fff;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
-code{background:#f5f5f4;padding:1px 5px;border-radius:4px;font-size:12px}
-.via,.trust{font-size:12px;color:#78716c;margin-top:2px}
-pre{background:#f5f5f4;padding:14px;border-radius:10px;overflow:auto;font-size:13px}
-footer{color:#78716c;font-size:12px;margin-top:24px}
-</style></head><body><div class="wrap">
-<h1>${htmlEsc(title)}</h1>
-<p class="sub">Audited <strong>${results.length}</strong> locked packages${note ? ` · ${htmlEsc(note.replace(/[_`*]/g, ''))}` : ''}</p>
-<div class="stats">
-${malicious ? stat(malicious, 'malicious', '#7f1d1d') : ''}
-${stat(counts.HIGH, 'high', '#b91c1c')}${stat(counts.MEDIUM, 'medium', '#c2410c')}${stat(counts.LOW, 'low', '#a16207')}${stat(counts.SAFE + clean, 'clean', '#15803d')}${payloads.length ? stat(payloads.length, 'runtime payload', '#b91c1c') : ''}${counts.ERROR ? stat(counts.ERROR, 'errors', '#57534e') : ''}
+:root{color-scheme:light;--radius-sm:6px;--radius:10px;--topbar-h:46px;--font-ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;accent-color:var(--accent);${LIGHT_TOKENS}}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;${DARK_TOKENS}}}
+html[data-theme="dark"]{color-scheme:dark;${DARK_TOKENS}}
+html:not([data-theme]):has(#theme-toggle:checked){color-scheme:dark;${DARK_TOKENS}}
+@media(prefers-color-scheme:dark){html:not([data-theme]):has(#theme-toggle:checked){color-scheme:light;${LIGHT_TOKENS}}}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font:13.5px/1.45 var(--font-ui);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--ink-3)}
+.radar-header{position:sticky;top:0;z-index:30;background:var(--surface)}
+.topbar{height:var(--topbar-h);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--border);gap:12px}
+.topbar-left{display:flex;align-items:center;gap:8px;min-width:0}
+.brand-mark{display:block;width:16px;height:16px;color:var(--ink);flex-shrink:0}
+.brand-name{font-size:14px;font-weight:650;letter-spacing:-0.025em;color:var(--ink);white-space:nowrap}
+.brand-sep{color:var(--border-strong);font-family:var(--font-mono);font-size:11px}
+.brand-sub{font-family:var(--font-mono);font-size:10.5px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink-3);white-space:nowrap}
+.brand-ver{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:10.5px;color:var(--ink-3);padding:1px 5px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-subtle);white-space:nowrap}
+.topbar-tabs{display:flex;align-items:stretch;height:var(--topbar-h);gap:2px}
+.mode-tab{display:inline-flex;align-items:center;padding:0 14px;height:100%;font-size:12.5px;font-weight:600;letter-spacing:-0.01em;color:var(--ink-2);text-decoration:none;white-space:nowrap;transition:color .12s ease,background .12s ease}
+.mode-tab:hover{color:var(--ink);background:var(--surface-subtle)}
+.mode-tab.active{color:var(--ink);box-shadow:inset 0 -2px 0 var(--accent)}
+.topbar-right{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.telemetry-pill{display:inline-flex;align-items:center;height:28px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-subtle);overflow:hidden}
+.telem-seg{display:inline-flex;align-items:center;gap:5px;padding:0 9px;height:100%;font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:600;letter-spacing:0.03em;color:var(--ink-2);white-space:nowrap}
+.telem-seg+.telem-seg{border-left:1px solid var(--border)}
+.telem-dot{width:6px;height:6px;border-radius:50%;background:var(--ink-3);flex-shrink:0}
+.telem-ok{color:var(--forest-ink)}.telem-ok .telem-dot{background:var(--forest)}
+.telem-warn{color:var(--ochre-ink)}.telem-warn .telem-dot{background:var(--ochre)}
+.telem-err{color:var(--crimson-ink)}.telem-err .telem-dot{background:var(--crimson)}
+.icon-btn{width:28px;height:28px;padding:0;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink-2);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;user-select:none;transition:color .12s ease,border-color .12s ease,background .12s ease}
+.icon-btn:hover{color:var(--ink);border-color:var(--border-strong);background:var(--surface-subtle)}
+.icon-sun{display:none}
+.icon-moon{display:block}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .icon-sun{display:block}:root:not([data-theme="light"]) .icon-moon{display:none}}
+html[data-theme="dark"] .icon-sun{display:block}
+html[data-theme="dark"] .icon-moon{display:none}
+html:not([data-theme]):has(#theme-toggle:checked) .icon-sun{display:block}
+html:not([data-theme]):has(#theme-toggle:checked) .icon-moon{display:none}
+@media(prefers-color-scheme:dark){html:not([data-theme]):has(#theme-toggle:checked) .icon-sun{display:none}html:not([data-theme]):has(#theme-toggle:checked) .icon-moon{display:block}}
+.metric-bar{display:flex;align-items:center;padding:9px 20px;background:var(--surface);border-bottom:1px solid var(--border);overflow-x:auto}
+.metric-ledger{display:inline-flex;align-items:center;flex-wrap:nowrap;font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:12px}
+.stat{display:inline-flex;align-items:baseline;gap:7px;padding:0 16px;white-space:nowrap}
+.stat:first-child{padding-left:0}
+.stat+.stat{border-left:1px solid var(--border)}
+.stat .n{font-size:13px;font-weight:700;color:var(--ink)}
+.stat .l{font-size:10px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-3)}
+.metric-err{color:var(--crimson)!important}
+.metric-ochre{color:var(--ochre)!important}
+.metric-info{color:var(--steel)!important}
+.metric-ok{color:var(--forest)!important}
+.metric-muted{color:var(--ink-2)!important}
+.radar-main{max-width:1120px;margin:0 auto;padding:18px 20px 36px}
+.page-title{margin:0 0 4px;font-size:18px;font-weight:650;letter-spacing:-0.025em;color:var(--ink)}
+.page-sub{margin:0 0 16px;font-size:12.5px;color:var(--ink-2)}
+.inline-alert{margin:0 0 16px;padding:8px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);border-left:2px solid var(--steel);background:var(--steel-soft);color:var(--steel-ink);font-size:12.5px}
+.sec-block{margin-bottom:22px;scroll-margin-top:96px}
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.sec-title{margin:0;font-family:var(--font-mono);font-size:10.5px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;color:var(--ink-3)}
+.sec-count{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:11px;color:var(--ink-3)}
+.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.seg-bar{display:inline-flex;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-subtle);padding:2px;gap:2px;flex-wrap:wrap}
+.seg-opt{border:1px solid transparent;background:transparent;color:var(--ink-2);padding:3px 9px;border-radius:4px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;user-select:none;font-variant-numeric:tabular-nums}
+.seg-opt:hover{color:var(--ink)}
+#theme-toggle:focus-visible~.radar-header .icon-btn{outline:2px solid var(--accent);outline-offset:2px}
+#sev-all:focus-visible~.radar-main .opt-all,
+#sev-err:focus-visible~.radar-main .opt-err,
+#sev-warn:focus-visible~.radar-main .opt-warn,
+#sev-info:focus-visible~.radar-main .opt-info,
+#sev-muted:focus-visible~.radar-main .opt-muted{outline:2px solid var(--accent);outline-offset:1px}
+#sev-all:checked~.radar-main .opt-all,
+#sev-err:checked~.radar-main .opt-err,
+#sev-warn:checked~.radar-main .opt-warn,
+#sev-info:checked~.radar-main .opt-info,
+#sev-muted:checked~.radar-main .opt-muted{background:var(--surface);color:var(--ink);border-color:var(--border-strong);box-shadow:var(--shadow-sm)}
+#sev-err:checked~.radar-main #findings tbody tr[data-sev]:not([data-sev="err"]),
+#sev-warn:checked~.radar-main #findings tbody tr[data-sev]:not([data-sev="warn"]),
+#sev-info:checked~.radar-main #findings tbody tr[data-sev]:not([data-sev="info"]),
+#sev-muted:checked~.radar-main #findings tbody tr[data-sev]:not([data-sev="muted"]){display:none}
+.ledger-panel{background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-sm);overflow-x:auto}
+.card-pad{padding:16px 18px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+thead th{text-align:left;padding:9px 14px;font-family:var(--font-mono);font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.08em;color:var(--ink-3);background:var(--surface);border-bottom:1px solid var(--border);white-space:nowrap}
+tbody td{text-align:left;padding:11px 14px;vertical-align:top;border-bottom:1px solid var(--border)}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--surface-subtle)}
+.semantic-row td:first-child{border-left:3px solid var(--border-strong)}
+.semantic-row[data-sev="err"] td:first-child{border-left-color:var(--crimson)}
+.semantic-row[data-sev="warn"] td:first-child{border-left-color:var(--ochre)}
+.semantic-row[data-sev="info"] td:first-child{border-left-color:var(--steel)}
+.semantic-row[data-sev="ok"] td:first-child{border-left-color:var(--forest)}
+.semantic-row[data-sev="muted"] td:first-child{border-left-color:var(--pause)}
+.pkg-id{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--ink)}
+.pkg-id strong{font-weight:700}
+.pkg-ver{color:var(--ink-2)}
+.row-meta{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:11px;color:var(--ink-3);margin-top:3px;word-break:break-word}
+.meta-warn{color:var(--ochre-ink)}
+.meta-info{color:var(--steel-ink)}
+.status-pill{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:var(--radius-sm);font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:700;letter-spacing:0.04em;white-space:nowrap;background:var(--surface-subtle);color:var(--ink-2)}
+.pill-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+.status-malicious{background:var(--crimson);color:var(--on-accent)}
+.status-err{background:var(--crimson-soft);color:var(--crimson-ink)}
+.status-warn{background:var(--ochre-soft);color:var(--ochre-ink)}
+.status-info{background:var(--steel-soft);color:var(--steel-ink)}
+.status-ok{background:var(--forest-soft);color:var(--forest-ink)}
+.status-muted{background:var(--pause-soft);color:var(--pause-ink)}
+.sig-list{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.sig-item{margin-bottom:4px}.sig-item:last-child{margin-bottom:0}
+.err-text{color:var(--crimson-ink);font-family:var(--font-mono);font-size:12px}
+code{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:11.5px;background:var(--surface-subtle);border:1px solid var(--border);padding:1px 5px;border-radius:4px;color:var(--ink)}
+.lead-copy{margin:0 0 12px;color:var(--ink-2);font-size:13px}.lead-copy:last-child{margin-bottom:0}
+.code-pre{margin:0;padding:12px 14px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:12px;line-height:1.55;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+.empty-state{padding:24px 18px;display:flex;align-items:center;gap:10px;color:var(--ink-2);font-size:13px}
+.radar-footer{margin-top:20px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-family:var(--font-mono);font-size:11px;color:var(--ink-3)}
+html[data-embed="1"] [data-hide-embed]{display:none!important}
+@media(max-width:720px){
+.topbar{grid-template-columns:1fr auto;height:auto;padding:8px 12px 0}
+.topbar-tabs{grid-column:1/-1;order:3;height:38px;margin-top:6px;border-top:1px solid var(--border)}
+.metric-bar{padding:9px 14px}
+.radar-main{padding:14px 12px 28px}
+.sec-block{scroll-margin-top:140px}
+}
+</style></head><body>
+<input type="checkbox" id="theme-toggle" class="sr-only" aria-label="Toggle light or dark theme">
+<input type="radio" name="sev" id="sev-all" class="sr-only" checked>
+<input type="radio" name="sev" id="sev-err" class="sr-only">
+<input type="radio" name="sev" id="sev-warn" class="sr-only">
+<input type="radio" name="sev" id="sev-info" class="sr-only">
+<input type="radio" name="sev" id="sev-muted" class="sr-only">
+<div class="radar-header">
+<header class="topbar">
+<div class="topbar-left" data-hide-embed>
+<svg class="brand-mark" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+<rect x="0.75" y="0.75" width="14.5" height="14.5" rx="2" stroke="currentColor" stroke-width="1.25"/>
+<rect x="3" y="3" width="5.5" height="5.5" rx="0.75" fill="var(--accent)"/>
+<line x1="10.25" y1="3.5" x2="13" y2="3.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="square"/>
+<line x1="10.25" y1="6.5" x2="13" y2="6.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="square"/>
+<line x1="3" y1="11.5" x2="13" y2="11.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="square"/>
+</svg>
+<span class="brand-name">npm-script-lens</span>
+<span class="brand-sep" aria-hidden="true">/</span>
+<span class="brand-sub">AUDIT</span>
+<span class="brand-ver">v${htmlEsc(toolVersion)}</span>
 </div>
-${scripted.length ? `<table><thead><tr><th>package</th><th>risk</th><th>install-script signals</th></tr></thead><tbody>\n${rows}\n</tbody></table>` : '<p>🟢 No package has risky install-time behavior.</p>'}
+<nav class="topbar-tabs" aria-label="Report sections">
+<a class="mode-tab active" href="#findings">Findings</a>
+${payloads.length ? '<a class="mode-tab" href="#runtime">Runtime</a>' : ''}
+<a class="mode-tab" href="#allowscripts">allowScripts</a>
+</nav>
+<div class="topbar-right">
+<div class="telemetry-pill" aria-label="Audit status">
+<span class="telem-seg ${telemCls}"><span class="telem-dot"></span>${telemLabel}</span>
+<span class="telem-seg">${results.length} PKG</span>
+</div>
+<label class="icon-btn" for="theme-toggle" data-hide-embed title="Switch light or dark theme" aria-label="Switch light or dark theme">
+<svg class="icon-sun" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.35"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M12.4 3.6l-1.05 1.05M4.65 11.35L3.6 12.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+<svg class="icon-moon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M12.75 9.9A5.25 5.25 0 0 1 6.1 3.25a5.5 5.5 0 1 0 6.65 6.65z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
+</label>
+</div>
+</header>
+<div class="metric-bar" aria-label="Audit metrics">
+<div class="metric-ledger">
+${stat(results.length, 'audited')}
+${malicious ? stat(malicious, 'malicious', 'metric-err') : ''}
+${stat(counts.HIGH, 'high', 'metric-err')}${stat(counts.MEDIUM, 'medium', 'metric-ochre')}${stat(counts.LOW, 'low', 'metric-info')}${stat(counts.SAFE + clean, 'clean', 'metric-ok')}${payloads.length ? stat(payloads.length, 'runtime payload', 'metric-err') : ''}${counts.ERROR ? stat(counts.ERROR, 'errors', 'metric-muted') : ''}
+</div>
+</div>
+</div>
+<main class="radar-main">
+<h1 class="page-title">${htmlEsc(title)}</h1>
+<p class="page-sub">Audited <strong class="mono">${results.length}</strong> locked packages</p>
+${noteHtml}
+<section id="findings" class="sec-block">
+<div class="sec-head"><h2 class="sec-title">01 / Install-script findings</h2><span class="sec-count">${scripted.length} scripted</span></div>
+${findingsBody}
+</section>
 ${payloadHtml}
 ${suggestion}
-<footer>generated by npm-script-lens · HIGH = spawns processes, runs constructed code, or reads credentials next to network · MEDIUM = network · LOW = fs/env</footer>
-</div></body></html>
+<footer class="radar-footer" data-hide-embed>
+<span>Christo Bosch / Booyaka101 · npm-script-lens v${htmlEsc(toolVersion)}</span>
+<span>HIGH = exec / dynamic code / creds+net · MEDIUM = net · LOW = fs/env · Zero CDN</span>
+</footer>
+</main></body></html>
 `;
 }
