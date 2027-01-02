@@ -673,9 +673,11 @@ function buildHtml(results, { note, title = 'npm-script-lens report' } = {}) {
     const payloads = results.filter((r) => Boolean(r.runtimePayload));
     // a package whose runtime code carries a payload is not clean
     const clean = results.length - scripted.length - payloads.filter((r) => packageRisk(r) === 'SAFE').length;
+    const sevCounts = { err: 0, warn: 0, info: 0, ok: 0, muted: 0 };
     const rows = [...scripted].sort((a, b) => sortRank(a) - sortRank(b)).map((r) => {
         const risk = r.malicious ? 'MALICIOUS' : packageRisk(r);
         const badge = badgePill(risk);
+        sevCounts[badge.sev]++;
         const signals = r.error ? `<span class="err-text">${htmlEsc(r.error)}</span>`
             : r.rows.flatMap((row) => row.signals).map((s) => `<code>${htmlEsc(s)}</code>`).join(' ') || '<span class="muted">-</span>';
         const via = r.via && r.via.length ? `<div class="row-meta">via ${htmlEsc(r.via.join(' -> '))}</div>` : '';
@@ -715,10 +717,10 @@ function buildHtml(results, { note, title = 'npm-script-lens report' } = {}) {
     const filterBar = scripted.length === 0 ? '' : `<div class="toolbar">
 <div class="seg-bar seg-bar-compact" role="group" aria-label="Filter findings by risk">
 <label class="seg-opt opt-all" for="sev-all">All (${scripted.length})</label>
-<label class="seg-opt opt-err" for="sev-err">High (${malicious ? `${malicious}+` : ''}${counts.HIGH})</label>
-<label class="seg-opt opt-warn" for="sev-warn">Medium (${counts.MEDIUM})</label>
-<label class="seg-opt opt-info" for="sev-info">Low (${counts.LOW})</label>
-${counts.ERROR ? `<label class="seg-opt opt-muted" for="sev-muted">Error (${counts.ERROR})</label>` : ''}
+<label class="seg-opt opt-err" for="sev-err">High (${sevCounts.err})</label>
+<label class="seg-opt opt-warn" for="sev-warn">Medium (${sevCounts.warn})</label>
+<label class="seg-opt opt-info" for="sev-info">Low (${sevCounts.info})</label>
+${sevCounts.muted ? `<label class="seg-opt opt-muted" for="sev-muted">Error (${sevCounts.muted})</label>` : ''}
 </div>
 </div>`;
     const findingsBody = scripted.length
@@ -785,7 +787,7 @@ html:not([data-theme]):has(#theme-toggle:checked) .icon-moon{display:none}
 .page-title{margin:0 0 4px;font-size:18px;font-weight:650;letter-spacing:-0.025em;color:var(--ink)}
 .page-sub{margin:0 0 16px;font-size:12.5px;color:var(--ink-2)}
 .inline-alert{margin:0 0 16px;padding:8px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);border-left:2px solid var(--steel);background:var(--steel-soft);color:var(--steel-ink);font-size:12.5px}
-.sec-block{margin-bottom:22px}
+.sec-block{margin-bottom:22px;scroll-margin-top:96px}
 .sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
 .sec-title{margin:0;font-family:var(--font-mono);font-size:10.5px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;color:var(--ink-3)}
 .sec-count{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:11px;color:var(--ink-3)}
@@ -793,6 +795,12 @@ html:not([data-theme]):has(#theme-toggle:checked) .icon-moon{display:none}
 .seg-bar{display:inline-flex;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-subtle);padding:2px;gap:2px;flex-wrap:wrap}
 .seg-opt{border:1px solid transparent;background:transparent;color:var(--ink-2);padding:3px 9px;border-radius:4px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;user-select:none;font-variant-numeric:tabular-nums}
 .seg-opt:hover{color:var(--ink)}
+#theme-toggle:focus-visible~.radar-header .icon-btn{outline:2px solid var(--accent);outline-offset:2px}
+#sev-all:focus-visible~.radar-main .opt-all,
+#sev-err:focus-visible~.radar-main .opt-err,
+#sev-warn:focus-visible~.radar-main .opt-warn,
+#sev-info:focus-visible~.radar-main .opt-info,
+#sev-muted:focus-visible~.radar-main .opt-muted{outline:2px solid var(--accent);outline-offset:1px}
 #sev-all:checked~.radar-main .opt-all,
 #sev-err:checked~.radar-main .opt-err,
 #sev-warn:checked~.radar-main .opt-warn,
@@ -843,6 +851,7 @@ html[data-embed="1"] [data-hide-embed]{display:none!important}
 .topbar-tabs{grid-column:1/-1;order:3;height:38px;margin-top:6px;border-top:1px solid var(--border)}
 .metric-bar{padding:9px 14px}
 .radar-main{padding:14px 12px 28px}
+.sec-block{scroll-margin-top:140px}
 }
 </style></head><body>
 <input type="checkbox" id="theme-toggle" class="sr-only" aria-label="Toggle light or dark theme">
