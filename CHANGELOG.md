@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.2 (2027-01-02)
+
+### Changed
+
+- **Booyaka v3 design system for standalone HTML reports (`src/reporter.ts`):**
+  - Replaced the legacy stone/emoji HTML theme in `buildHtml()` with zero-CDN CSS custom properties supporting Pure Paper Light and Crisp Obsidian Dark modes, a pure-CSS theme toggle, `data-embed="1"` support, Signal Terracotta accent, hairline Metric Ledger, and a 46px Top Instrument Bar (Shell A Radar / Audit).
+  - Added pure-CSS severity filter tabs (`All`, `High`, `Medium`, `Low`, `Error`) whose counts are tallied directly from each row's emitted `data-sev` attribute so packages flagged both `malicious` and `HIGH` (or `MEDIUM`) are not double-counted or misbucketed.
+  - Added `scroll-margin-top` for sticky-header anchor navigation, `:focus-visible` outlines for keyboard users on the theme toggle and severity filters, and replaced em dashes in markdown table fallbacks with plain hyphens.
+  - Built with zero `<script>` tags, zero external CDN links, and zero stone/slate/purple hex colors.
+
 ## 3.0.1 (2027-01-02)
 
 ### Security
